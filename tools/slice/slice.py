@@ -169,8 +169,6 @@ def check_result(path):
         "layer_height_mm": settings["layer_height"],
         "infill_percent": round(settings["infill"] * 100, 3),
         "supports": settings["support"],
-        "support_angle": profile["supportAngle"],
-        "support_bridges": profile["doSupportUnderBridges"],
         "raft": settings["raft"],
         "layers": layers,
         "duration_s": meta["duration_s"],
@@ -200,8 +198,8 @@ def parse_args(argv):
     parser.add_argument("--layer-height", type=number(0.1, 0.3), default=0.2, metavar="MM", help="0.1 to 0.3 (default 0.2)")
     parser.add_argument("--infill", type=number(0, 100), default=10.0, metavar="PERCENT", help="0 to 100 (default 10)")
     parser.add_argument("--supports", action="store_true", help="print supports under overhangs (default: none)")
-    parser.add_argument("--support-angle", type=number(0, 90), metavar="DEGREES",
-                        help="with --supports: support surfaces that lean out more than this from vertical, 0 to 90 "
+    parser.add_argument("--support-angle", type=number(10, 80), metavar="DEGREES",
+                        help="with --supports: support surfaces that lean out more than this from vertical, 10 to 80 "
                              f"(default {SUPPORT_ANGLE:g}); lower means more support")
     parser.add_argument("--support-bridges", action="store_true",
                         help="with --supports: also support spans held up at both ends (default: none)")

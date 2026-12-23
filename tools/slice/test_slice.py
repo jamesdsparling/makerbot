@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Tests for slice.py. The slicing tests need Linux and setup.sh, and are skipped elsewhere."""
 
+import contextlib
+import io
 import json
+import math
 import os
 import struct
 import subprocess
@@ -22,6 +25,13 @@ FACES = ((0, 2, 3), (0, 3, 1), (4, 5, 7), (4, 7, 6), (0, 1, 5), (0, 5, 4),
 
 def box(size, origin=(0, 0, 0)):
     points = [[origin[i] + size[i] * (n >> i & 1) for i in range(3)] for n in range(8)]
+    return array("f", (value for face in FACES for corner in face for value in points[corner]))
+
+
+def leaning(angle, height=12):
+    """A block with one side leaning out over the plate, angle degrees from vertical."""
+    reach = height * math.tan(math.radians(angle))
+    points = [((n & 1) * (10 + (n >> 2) * reach), 20 * (n >> 1 & 1), height * (n >> 2)) for n in range(8)]
     return array("f", (value for face in FACES for corner in face for value in points[corner]))
 
 
@@ -82,6 +92,21 @@ class Pure(unittest.TestCase):
             with self.assertRaises(tool.SliceError):
                 tool.check_on_plate(low, high, "it")
 
+    def test_support_options(self):
+        def parse(*options):
+            return tool.parse_args(["m.stl", "m.makerbot", *options])
+        for options, wanted in (((), (68, False)), (("--supports",), (68, False)),
+                                (("--supports", "--support-angle", "10"), (10, False)),
+                                (("--supports", "--support-angle", "80", "--support-bridges"), (80, True))):
+            args = parse(*options)
+            self.assertEqual((args.support_angle, args.support_bridges), wanted)
+        for options in (("--supports", "--support-angle", "9.9"), ("--supports", "--support-angle", "80.1"),
+                        ("--supports", "--support-angle", "-50"), ("--supports", "--support-angle", "nan"),
+                        ("--supports", "--support-angle", "steep"), ("--support-angle", "50"), ("--support-bridges",)):
+            with self.subTest(options), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
+                parse(*options)
+            self.assertEqual(stop.exception.code, 2)
+
 
 @unittest.skipUnless(sys.platform == "linux", "setup.sh needs Linux")
 class Setup(unittest.TestCase):
@@ -108,6 +133,9 @@ class Slicing(unittest.TestCase):
         tool.write_stl(cls.dir / "cube.stl", box((20, 20, 20)))
         # A plate on a thin post, so it needs supports.
         tool.write_stl(cls.dir / "table.stl", box((6, 6, 10)) + box((30, 30, 4), origin=(-12, -12, 9.5)))
+        tool.write_stl(cls.dir / "leaning.stl", leaning(55))
+        tool.write_stl(cls.dir / "bridge.stl", box((5, 20, 10)) + box((5, 20, 10), origin=(25, 0, 0))
+                       + box((30, 20, 4), origin=(0, 0, 9.5)))
         tool.write_stl(cls.dir / "tall.stl", box((20, 20, 148)))
         tool.write_stl(cls.dir / "flat.stl", box((20, 20, 0)))
 
@@ -146,6 +174,33 @@ class Slicing(unittest.TestCase):
         plain, supported = self.slice("table.stl"), self.slice("table.stl", "--supports")
         self.assertTrue(supported["supports"])
         self.assertGreater(supported["filament_g"], plain["filament_g"])
+
+    def support_length(self, model, *options):
+        """Return the mm of support lines printed, without a raft."""
+        self.slice(model, "--no-raft", *options)
+        with zipfile.ZipFile(self.dir / "out.makerbot") as archive:
+            commands = [entry["command"] for entry in json.loads(archive.read("print.jsontoolpath"))]
+        length, last = 0, None
+        for command in commands:
+            if command["function"] != "move":
+                continue
+            now = command["parameters"]
+            if last and now["a"] > last["a"] and any("support" in tag.lower() for tag in command["tags"]):
+                length += math.dist((last["x"], last["y"]), (now["x"], now["y"]))
+            last = now
+        return length
+
+    def test_support_angle(self):
+        self.assertEqual(self.support_length("leaning.stl", "--supports"), 0)
+        self.assertEqual(self.support_length("leaning.stl", "--supports", "--support-angle", "60"), 0)
+        self.assertGreater(self.support_length("leaning.stl", "--supports", "--support-angle", "50"), 1000)
+        for angle in ("10", "80"):  # flat undersides keep their support over the whole range
+            self.assertGreater(self.support_length("table.stl", "--supports", "--support-angle", angle), 1000)
+
+    def test_support_bridges(self):
+        self.assertEqual(self.support_length("bridge.stl", "--supports"), 0)
+        self.assertEqual(self.support_length("bridge.stl", "--supports", "--support-angle", "40"), 0)
+        self.assertGreater(self.support_length("bridge.stl", "--supports", "--support-bridges"), 1000)
 
     def test_position(self):
         centred, moved = self.slice("cube.stl"), self.slice("cube.stl", "-x", "-110", "-y", "84")
