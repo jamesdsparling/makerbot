@@ -3,7 +3,9 @@
 `tools/send/send` reads the printer's status and copies a sliced `.makerbot` file into its internal storage, through the USB-B port,
 without MakerBot Desktop. **It can't start a print**: James does that on the printer's screen.
 
-**Not yet tried on the real printer.** Everything below was tested against a simulated printer (`tools/send/simulator.py`).
+Used on the real printer once, on 2026-12-23 with firmware 2.6.1: two `status` calls and one `upload` worked, and the file then printed
+(`docs/print-tests.md`). Refusals, interrupted uploads and other errors were tested only against a simulated printer
+(`tools/send/simulator.py`).
 
 ## Use
 
@@ -38,11 +40,11 @@ Ctrl-C takes effect after the current call, at most a few seconds later on a wor
 
 ## Uploading without printing
 
-Possible, according to the firmware code. A file put in `/home/things` is only stored. `put_init`, `put_raw` and `put_term` write the
+This works: the first upload was stored and listed on the printer's screen, and nothing started until James started it there. The firmware
+code agrees. A file put in `/home/things` is only stored. `put_init`, `put_raw` and `put_term` write the
 file and report progress to a print process only if one is waiting for that path (`transfer.py`, `server.py:1602-1624`). Printing takes
 a separate `print` call, which this program does not contain. The printer's screen program has the path `/var/home/things`, which is the
-same folder (`/home` is a link to `var/home`), and the text "Internal Storage" (strings in `printerpanel`, 2.6.1). So the file
-should appear there (inferred). If the screen does not list it, or hangs as in #10, starting a print needs another way: a new issue.
+same folder (`/home` is a link to `var/home`), and the text "Internal Storage" (strings in `printerpanel`, 2.6.1).
 
 ## Calls used
 
@@ -95,14 +97,13 @@ The printer puts `/home` in front of every path (`transfer.py`, `_chroot_file_pa
 
 ## First try on the real printer
 
-James is at the printer, which is idle. The supervisor runs the commands, one at a time, and stops at the first surprise.
+Done on 2026-12-23, with James at the printer:
 
-1. `tools/send/send status`. Expected: firmware 2.6.1, Smart Extruder 12.1, a plausible temperature, "idle". The printer should not
-   move, heat or change its screen. If it does, unplug the USB cable.
-2. `tools/send/send status` again after 10 seconds, to see that a second connection works.
-3. `tools/send/send upload` with the 10 mm cube from #6. Expected: "is in the printer's internal storage", and still no movement or heat.
-4. James opens the internal storage on the printer's screen and looks for the file. Printing it is James's decision.
+1. `tools/send/send status` answered: firmware 2.6.1.724, Smart Extruder 12.1, idle. A second `status` worked too.
+2. `tools/send/send upload` with the 10 mm cube from #6 finished without errors.
+3. James saw no change on the printer while it was connected, and found the file in the list on its screen.
 
+`status` and `upload` should not make the printer move, heat or change its screen. If they do, unplug the USB cable.
 If macOS refuses access to the device, stop and report the message. Don't use `sudo`.
 
 ## Tests

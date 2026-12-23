@@ -192,9 +192,9 @@ def parse_args(argv):
     parser.add_argument("stl", type=Path, help="model, in mm")
     parser.add_argument("output", type=Path, help="file to write, ending in .makerbot")
     parser.add_argument("-x", type=number(-126, 126), default=0.0, metavar="MM",
-                        help="centre of the model, mm to the right (expected, unconfirmed) of the plate's centre (default 0)")
+                        help="centre of the model, mm to the right of the plate's centre (default 0)")
     parser.add_argument("-y", type=number(-99.5, 99.5), default=0.0, metavar="MM",
-                        help="centre of the model, mm behind (expected, unconfirmed) the plate's centre (default 0)")
+                        help="centre of the model, mm behind the plate's centre (default 0)")
     parser.add_argument("--layer-height", type=number(0.1, 0.3), default=0.2, metavar="MM", help="0.1 to 0.3 (default 0.2)")
     parser.add_argument("--infill", type=number(0, 100), default=10.0, metavar="PERCENT", help="0 to 100 (default 10)")
     parser.add_argument("--supports", action="store_true", help="print supports under overhangs (default: none)")
