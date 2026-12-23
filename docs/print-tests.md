@@ -32,7 +32,8 @@ Read from James's three photos, which are not in the repository.
 
 - **A string** runs from the cube to the front right. The file ends at the cube, so the printer itself moved the nozzle away, and the nozzle
   probably oozed on the way (inferred).
-- **A line along the front edge**, about 4 mm from the edge of the tape, from the left side to about 25 mm right of the centre. The file
+- **A line along the front edge**, roughly 5 to 15 mm from the front edge, estimated from the photo: a clear line from the left side to
+  about 25 mm right of the centre, then faint traces almost to the right edge. That the traces belong to the same line is inferred. The file
   extrudes only at X 51 to 69 and Y 31 to 49, so the line is not from the file. It is probably the printer's own start line (inferred). If so,
   every print wears the tape there.
 
