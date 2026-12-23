@@ -41,7 +41,7 @@ From James, and read from his three photos, which are not in the repository.
 
 - A file without thumbnails, which is what `slice.py` writes.
 - Supports, printing without a raft, and other layer heights or infill.
-- Other positions. (A larger model: print 2.)
+- Other positions, and models larger than this cube. Tested since: print 2, a larger model at the plate's centre.
 - Loading from a USB stick: it hangs, see `docs/usb-loading.md`.
 
 ## 2. Heart, left half, 2026-12-23
@@ -54,11 +54,13 @@ quality top surface, cuts/holes visible and inconsistent layer line blending. Ge
 | Model | `print_left.stl` from James's heart design, 3 mm thick, before its lettering was made larger |
 | File | `print_left.makerbot`, SHA-256 `49958815...c88def` |
 | Settings | PLA, 215 C, 0.2 mm layers, 10% infill, 2 shells, raft, no supports; fill at the default 90 mm/s |
+| Position | X 0, Y 0: the plate's centre |
 | Slicer's estimate | 20 layers (5 of them raft), 16 min 21 s, 3.27 g |
 
 ### Seen, and why
 
-From one of James's photos, which is not in the repository, laid over the path of the top layer.
+From two of James's photos, which are not in the repository: one of the top, laid over the path of the top layer, and one of the underside,
+which shows the first layer.
 
 | Seen | Cause | How sure |
 |---|---|---|

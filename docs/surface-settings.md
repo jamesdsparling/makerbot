@@ -12,7 +12,7 @@ The slits lie between the fill lines, over the whole top. James's photo was laid
 
 | | |
 |---|---|
-| Shown by the photo and the file | The slits are not the unfed line ends described below: those are only about 3 % of the top. The fill and the inner outlines are printed at 90 mm/s. The parts that came out well are slower: the outer outline (20 mm/s) and the first layer (30 mm/s) |
+| Shown by the photos and the file | The unfed line ends described below are not the main cause: they are only about 3 % of the top, and the slits are all over it. The fill and the inner outlines are printed at 90 mm/s. The parts that came out well are slower: the outer outline (20 mm/s) and the first layer (30 mm/s) |
 | Likely, not proven | At 90 mm/s the short, turning fill lines get too little plastic |
 | Possible | The filament is thinner than the 1.77 mm the slicer assumes. At 1.70 mm everything gets 8 % less plastic. James's filament has not been measured |
 
