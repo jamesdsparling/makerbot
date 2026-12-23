@@ -149,7 +149,9 @@ class Handler(BaseHTTPRequestHandler):
         self.query = dict(parse_qsl(url.query))
         port = self.server.server_address[1]
         # Other web sites open in the browser must not reach this server: they can't send our header or our host name.
-        if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}") \
+        host = self.headers.get("Host")
+        if host not in (f"127.0.0.1:{port}", f"localhost:{port}") \
+                or self.headers.get("Origin", f"http://{host}") != f"http://{host}" \
                 or post and self.headers.get("X-Place") != "1":
             return self.send(403, {"error": "Refused."})
         if url.path not in routes:

@@ -23,6 +23,7 @@
   .check { display: block; margin: 6px 0; }
   button { font: inherit; padding: 5px 12px; } #slice { font-weight: 600; width: 100%; padding: 8px; margin-top: 6px; }
   #status { min-height: 3em; margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; } #status.error { color: var(--error); }
+  #command { font: 12px/1.5 ui-monospace, monospace; overflow-wrap: anywhere; user-select: all; }
   .key { display: inline-block; width: 12px; height: 12px; margin: 0 4px 0 12px; vertical-align: -1px; }
   .key:first-child { margin-left: 0; }
   table { border-collapse: collapse; width: 100%; } th, td { text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); }
@@ -56,6 +57,12 @@
     <label class="check"><input type="checkbox" id="supports"> Supports</label>
     <button id="slice" disabled>Slice here</button>
     <p id="status" role="status">Choose a model to see its outline.</p>
+    <button id="retry" hidden>Try again</button>
+    <div id="fallback" hidden>
+      <p class="muted">Or slice by hand, on the machine with the slicer:</p>
+      <p id="command"></p>
+      <button id="copy">Copy command</button>
+    </div>
   </section>
 </main>
 <div class="head"><h2>Sliced files</h2><button id="clear">Tape replaced: clear printed areas</button></div>
@@ -95,6 +102,20 @@ function offPlate(at) {
   }
   return "";
 }
+// The same slice as a shell command. File names are quoted: they can contain anything.
+function command() {
+  const file = $("file").files[0], { layer_height, infill, raft, supports } = settings();
+  if (!file || !position.every(Number.isFinite) || !layer_height || !infill) return "";
+  const quote = name => `'./${name.replaceAll("'", `'\\''`)}'`;
+  return ["~/makerbot-slicer/tool/slice.py", quote(file.name), quote(file.name.replace(/\.stl$/i, "") + ".makerbot"),
+    "-x", position[0], "-y", position[1], "--layer-height", layer_height, "--infill", infill,
+    ...(supports ? ["--supports"] : []), ...(raft ? [] : ["--no-raft"])].join(" ");
+}
+$("copy").onclick = async () => {
+  await navigator.clipboard.writeText(command());
+  $("copy").textContent = "Copied";
+  setTimeout(() => { $("copy").textContent = "Copy command"; }, 1500);
+};
 function moveTo(at) {
   position = at.map((value, axis) => {
     const [low, high] = limits(axis);
@@ -106,7 +127,11 @@ function moveTo(at) {
 function refresh() {
   const problem = model ? offPlate(position) : "";
   $("slice").disabled = !model || busy || !!problem;
-  $("x").disabled = $("y").disabled = !model;
+  $("x").disabled = $("y").disabled = !$("file").files[0];
+  $("retry").hidden = !!model || busy || !$("file").files[0];
+  const text = problem ? "" : command();
+  $("command").textContent = text;
+  $("fallback").hidden = !text;
   canvas.classList.toggle("movable", !!model);
   if (problem) say(problem, true); else if (model && !busy) say(model.about);
   draw();
@@ -186,7 +211,7 @@ async function preview(recentre) {
   if (!["layer_height", "infill"].every(id => $(id).reportValidity())) return;
   const mine = ++turn;
   busy = true;
-  if (recentre) model = null;
+  if (recentre) { model = null; position = [0, 0]; $("x").value = $("y").value = 0; }
   refresh();
   say("Slicing once to find the outline…");
   try {
@@ -197,7 +222,7 @@ async function preview(recentre) {
       bounds: [summary.print_bounds_mm.x, summary.print_bounds_mm.y],
       about: `Model ${size.join(" x ")} mm. About ${minutes(summary.duration_s)}, ${summary.filament_g} g.` };
     busy = false;
-    moveTo(recentre ? [0, 0] : position);
+    moveTo(position.map(value => value || 0));
   } catch (error) {
     if (mine !== turn) return;
     busy = false; model = null;
@@ -206,6 +231,7 @@ async function preview(recentre) {
   }
 }
 $("file").onchange = () => preview(true);
+$("retry").onclick = () => preview(false);
 for (const id of ["layer_height", "infill", "raft", "supports"]) $(id).onchange = () => preview(false);
 for (const id of ["x", "y"]) $(id).oninput = () => {
   position = [$("x").valueAsNumber, $("y").valueAsNumber];

@@ -108,6 +108,8 @@ class Local(Picker):
     def test_other_sites_are_refused(self):
         self.call("/api/clear", status=403, headers={})
         self.call("/api/state", status=403, headers={"Host": "evil.example"})
+        self.call("/api/clear", status=403, headers={"X-Place": "1", "Origin": "http://evil.example"})
+        self.call("/api/clear", headers={"X-Place": "1", "Origin": f"http://127.0.0.1:{self.port}"})
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
 
     def test_damaged_list_is_not_overwritten(self):
