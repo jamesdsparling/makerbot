@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -71,6 +72,27 @@ def run(stl, output, options):
         raise ToolProblem(f"slicing {where} failed:\n{result.stderr.decode('utf-8', 'replace').strip()[-3000:]}")
 
 
+def move_into_place(made, target, overwrite):
+    if overwrite:
+        os.replace(made, target)
+        return
+    # The file may have appeared while slicing. Unlike a check and a move, these fail if it exists.
+    try:
+        try:
+            os.link(made, target)
+        except FileExistsError:
+            raise
+        except OSError:  # no hard links on this disk, such as a FAT USB stick
+            with open(made, "rb") as source, open(target, "xb") as out:
+                try:
+                    shutil.copyfileobj(source, out)
+                except BaseException:
+                    target.unlink()
+                    raise
+    except FileExistsError:
+        raise ToolProblem(f"{target} was created by something else while slicing; choose another name or set overwrite")
+
+
 def slice_model(stl, output, x, y, layer_height, infill, supports, raft, overwrite):
     stl = model_path(stl)
     target = Path(output).expanduser()
@@ -89,7 +111,7 @@ def slice_model(stl, output, x, y, layer_height, infill, supports, raft, overwri
         run(stl, made, options)
         summary = report(made)
         findings, notes = checks.check(corners, layer_height, raft, support_lines(made) if supports else None)
-        os.replace(made, target)
+        move_into_place(made, target, overwrite)
     return {**summary, "file": str(target), "model_size_mm": size, "position_mm": [x, y], "findings": findings, "notes": notes}
 
 
@@ -122,7 +144,8 @@ def support_lines(path):
         if command["function"] != "move":
             continue
         p = command["parameters"]
-        if last and "Support" in command["tags"] and p["a"] > last["a"] and (p["x"], p["y"]) != (last["x"], last["y"]):
+        # The raft has lines tagged Support as well; they are at or below height 0.
+        if last and "Support" in command["tags"] and p["z"] > raft + 0.001 and p["a"] > last["a"] and (p["x"], p["y"]) != (last["x"], last["y"]):
             segments.append(((last["x"], last["y"]), (p["x"], p["y"])))
             heights.append(p["z"] - raft)
         last = p

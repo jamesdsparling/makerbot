@@ -25,7 +25,7 @@ server = MCPServer(
     "makerbot",
     instructions="Slices STL models into .makerbot files for a MakerBot Replicator (5th Generation) and checks them. It only writes "
                  "files; it can't reach the printer. Tell the user about every finding before they print. No findings does not prove "
-                 "that a model will print well.",
+                 "that a model will print well. could_not_check means the model was not checked at those heights: say so.",
     log_level="WARNING",
 )
 

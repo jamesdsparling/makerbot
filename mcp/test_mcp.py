@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from random import Random
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True  # keep __pycache__ out of the repository
@@ -19,6 +21,7 @@ from mcp.client.stdio import stdio_client
 
 FACES = ((0, 2, 3), (0, 3, 1), (4, 5, 7), (4, 7, 6), (0, 1, 5), (0, 5, 4),
          (2, 6, 7), (2, 7, 3), (0, 4, 6), (0, 6, 2), (1, 3, 7), (1, 7, 5))
+PARAMETERS = StdioServerParameters(command=sys.executable, args=[str(HERE / "server.py")], env=dict(os.environ))
 SLICER = os.environ.get("MAKERBOT_SLICER_HOST") or \
     Path(os.environ.get("MAKERBOT_SLICER_DIR") or Path.home() / "makerbot-slicer", "root", ".packages").is_file()
 
@@ -42,6 +45,12 @@ def cylinder(radius, depth, origin, inside_out=False, sides=48):
                      ((origin[0], y0, origin[2]), (x0, y0, z0), (x1, y0, z1)), ((origin[0], y1, origin[2]), (x1, y1, z1), (x0, y1, z0))):
             result += [value for corner in (face[::-1] if inside_out else face) for value in corner]
     return result
+
+
+def nudge(triangles, size):
+    """Move every corner of every triangle by its own small amount, so that no two triangles share a corner exactly."""
+    random = Random(4)
+    return [value + random.uniform(-size, size) for value in triangles]
 
 
 CUBE = box((20, 20, 20))
@@ -102,8 +111,59 @@ class Checks(unittest.TestCase):
         self.assertEqual({item["check"] for item in findings}, {"steep_overhang"})
         self.assertGreater(findings[0]["height_mm"][0], 20)
 
-    def test_open_mesh_is_noted(self):
-        self.assertIn("not watertight", self.check(CUBE[9:])[1][0])
+    def test_small_gaps_are_closed(self):
+        """Corners that are nudged apart give the same findings."""
+        for size in (1e-5, 1e-3):
+            for name, (triangles, expected) in MODELS.items():
+                with self.subTest(name, size=size):
+                    findings = self.check(nudge(triangles, size))[0]
+                    self.assertEqual(sorted({item["check"] for item in findings}), sorted(expected), findings)
+
+    def test_mushroom(self):
+        """A stem with a cap that has a 10 mm flat underside."""
+        mushroom = box((10, 10, 15)) + box((30, 30, 4), (-10, -10, 15))
+        for triangles in (mushroom, nudge(mushroom, 1e-5)):
+            findings = self.check(triangles)[0]
+            self.assertEqual([item["check"] for item in findings], ["steep_overhang"])
+            self.assertEqual(findings[0]["height_mm"][0], 15.0)
+
+    def test_broken_mesh_is_reported(self):
+        # The cube without one triangle of a side, and with one side triangle facing the wrong way.
+        side = CUBE[36:45]
+        for name, triangles in (("hole", CUBE[:36] + CUBE[45:]), ("flipped", CUBE[:36] + side[6:] + side[3:6] + side[:3] + CUBE[45:])):
+            with self.subTest(name):
+                findings = self.check(triangles)[0]
+                self.assertEqual((findings[0]["check"], findings[0]["height_mm"]), ("could_not_check", [0.0, 20.0]))
+        # Nothing but a wall without thickness between two solid blocks.
+        sheet = [value for corner in ((0, 0, 5), (20, 0, 5), (20, 0, 10), (0, 0, 5), (20, 0, 10), (0, 0, 10)) for value in corner]
+        findings = self.check(box((20, 20, 5)) + box((20, 20, 5), (0, 0, 10)) + sheet)[0]
+        self.assertEqual((findings[0]["check"], findings[0]["height_mm"]), ("could_not_check", [5.0, 10.0]))
+
+    def test_gap_is_reported(self):
+        findings = self.check(box((20, 20, 5)) + box((20, 20, 5), (0, 0, 10)))[0]
+        self.assertEqual([item["check"] for item in findings], ["could_not_check", "unsupported_island"])
+
+    def test_long_list_is_counted(self):
+        pins = [value for i in range(60) for value in box((1, 1, 1), (2 * i - 60, 0, 0))]
+        findings, notes = self.check(pins)
+        self.assertEqual(len(findings), 50)
+        self.assertIn("60 small_first_layer_contact", notes[0])
+
+    def test_existing_output_is_kept(self):
+        """The output appears while slicing: with and without hard links on the disk."""
+        with tempfile.TemporaryDirectory() as name:
+            made, target = Path(name, "made"), Path(name, "target")
+            for link in (os.link, mock.Mock(side_effect=PermissionError)):
+                with mock.patch("os.link", link):
+                    target.unlink(missing_ok=True)  # it may be the same file as made
+                    made.write_text("new")
+                    target.write_text("old")
+                    with self.assertRaises(slicing.ToolProblem):
+                        slicing.move_into_place(made, target, False)
+                    self.assertEqual(target.read_text(), "old")
+                    target.unlink()
+                    slicing.move_into_place(made, target, False)
+                    self.assertEqual(target.read_text(), "new")
 
 
 class Server(unittest.TestCase):
@@ -117,8 +177,7 @@ class Server(unittest.TestCase):
     def session(self, *calls):
         """Start the server, make the calls, and return (tool names, results)."""
         async def go():
-            parameters = StdioServerParameters(command=sys.executable, args=[str(HERE / "server.py")], env=dict(os.environ))
-            async with Client(stdio_client(parameters)) as client:
+            async with Client(stdio_client(PARAMETERS)) as client:
                 names = [item.name for item in (await client.list_tools()).tools]
                 return names, [await client.call_tool(name, arguments) for name, arguments in calls]
         return asyncio.run(go())
@@ -154,6 +213,22 @@ class Server(unittest.TestCase):
             _, (without, with_supports) = self.session(*calls)
             self.assertTrue(data(without)["findings"], name)
             self.assertEqual(data(with_supports)["findings"], [], name)
+
+    @unittest.skipUnless(SLICER, "no slicer: set MAKERBOT_SLICER_HOST or run setup.sh")
+    def test_two_slices_to_one_file(self):
+        call = ("slice_model", {"model": str(self.dir / "cube.stl"), "output": str(self.dir / "same.makerbot")})
+        async def go():
+            async with Client(stdio_client(PARAMETERS)) as client:
+                return await asyncio.gather(*(client.call_tool(*call) for _ in range(2)))
+        self.assertEqual(sorted(result.is_error for result in asyncio.run(go())), [False, True])
+
+    @unittest.skipUnless(SLICER, "no slicer: set MAKERBOT_SLICER_HOST or run setup.sh")
+    def test_raft_is_not_support(self):
+        """The slicer gives a 60 degree lean no support, so the finding starts at the bottom."""
+        _, (result,) = self.session(("slice_model", {"model": str(self.dir / "lean 60.stl"), "supports": True,
+                                                     "output": str(self.dir / "lean.makerbot")}))
+        findings = data(result)["findings"]
+        self.assertEqual([(item["check"], item["height_mm"]) for item in findings], [("steep_overhang", [0.2, 20.0])])
 
 
 if __name__ == "__main__":
