@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the plate picker. With PLACE_LIVE=1 they also slice on the Linux machine (see remote.py)."""
+"""Tests for the plate picker. With PLACE_LIVE=1 they also slice, on this computer or the Linux machine (see tools/slice/dispatch.py)."""
 
 import http.client
 import io
@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "slice")]
 sys.dont_write_bytecode = True  # keep the checkout clean
 import place
-import remote
+import dispatch
 from test_slice import box, move
 import slice as slicer
 
@@ -38,14 +38,14 @@ def stl(corners):
 
 def fake_slice(model, x, y, settings):
     if abs(x) > 100:
-        raise remote.SliceFailed("the print is off the plate")
+        raise dispatch.SliceFailed("the print is off the plate")
     commands = [move(-125, -99, 0.3, 0), move(x - 10, y, 0.3, 0), move(x + 10, y, 0.3, 1), move(x, y, 0.5, 1), move(x, y + 5, 0.5, 2)]
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
         archive.writestr("meta.json", json.dumps({"miracle_config": {"raftBaseWidth": 2.5, "doRaft": settings["raft"]}}))
         archive.writestr("print.jsontoolpath", json.dumps(commands))
     return out.getvalue(), {"print_bounds_mm": {"x": [x - 11.25, x + 11.25], "y": [y - 1.25, y + 5.2], "z": [0.3, 0.5]},
-                            "duration_s": 60, "filament_g": 1.0, "model_size_mm": [20, 20, 20]}
+                            "duration_s": 60, "filament_g": 1.0, "model_size_mm": [20, 20, 20], "sliced_on": "this computer"}
 
 
 class Picker(unittest.TestCase):
@@ -214,9 +214,9 @@ class Page(Picker):
         self.assertEqual([e["contact"]["width"] for e in self.server.store.prints], [2.5])
 
 
-@unittest.skipUnless(os.environ.get("PLACE_LIVE"), "set PLACE_LIVE=1 to slice on the Linux machine")
+@unittest.skipUnless(os.environ.get("PLACE_LIVE"), "set PLACE_LIVE=1 to slice")
 class Live(Picker):
-    slice_with = staticmethod(remote.slice_stl)
+    slice_with = staticmethod(place.slice_stl)
     bracket = stl(box((60, 15, 8)) + box((15, 40, 8), origin=(0, 14.9, 0)))
 
     def test_prints_where_the_view_showed_it(self):
@@ -236,9 +236,9 @@ class Live(Picker):
         answer = self.call("/api/slice", {**SETTINGS, "name": "b", "x": 94, "y": 0}, self.bracket, status=422)
         self.assertRegex(answer["error"], "off the plate|leaves the build volume")
 
-    def test_unreachable(self):
-        with self.assertRaisesRegex(remote.SliceFailed, "Can't reach"):
-            remote.slice_stl(self.bracket, 0, 0, place.parse_settings(SETTINGS)[0], host="nobody@127.0.0.1")
+    def test_says_where_it_was_sliced(self):
+        entry = self.call("/api/slice", {**SETTINGS, "name": "bracket.stl"}, self.bracket)
+        self.assertRegex(entry["sliced_on"], "^this computer$|^the Linux machine .*, because the slicer on this computer is not available")
 
 
 if __name__ == "__main__":

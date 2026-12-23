@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the MCP server. The slicing tests need the slicer here or MAKERBOT_SLICER_HOST, and are skipped otherwise."""
+"""Tests for the MCP server. The slicing tests need the slicer here or MAKERBOT_SLICER_HOST set, and are skipped otherwise."""
 
 import asyncio
 import json
@@ -23,7 +23,7 @@ FACES = ((0, 2, 3), (0, 3, 1), (4, 5, 7), (4, 7, 6), (0, 1, 5), (0, 5, 4),
          (2, 6, 7), (2, 7, 3), (0, 4, 6), (0, 6, 2), (1, 3, 7), (1, 7, 5))
 PARAMETERS = StdioServerParameters(command=sys.executable, args=[str(HERE / "server.py")], env=dict(os.environ))
 SLICER = os.environ.get("MAKERBOT_SLICER_HOST") or \
-    Path(os.environ.get("MAKERBOT_SLICER_DIR") or Path.home() / "makerbot-slicer", "root", ".packages").is_file()
+    (slicing.tool.slicer_dir() / "root/.packages").is_file()
 
 
 def box(size, origin=(0, 0, 0), lean=0.0, inside_out=False):
@@ -232,7 +232,7 @@ class Server(unittest.TestCase):
         self.assertEqual(data(bad)["findings"][0]["check"], "unsupported_island")
         self.assertTrue(missing.is_error and relative.is_error)
 
-    @unittest.skipUnless(SLICER, "no slicer: set MAKERBOT_SLICER_HOST or run setup.sh")
+    @unittest.skipUnless(SLICER, "no slicer: set MAKERBOT_SLICER_HOST or set up the slicer here")
     def test_slices(self):
         out = str(self.dir / "cube.makerbot")
         cube = {"model": str(self.dir / "cube.stl"), "output": out, "x": 30, "y": -20}
@@ -241,12 +241,13 @@ class Server(unittest.TestCase):
             ("slice_model", {"model": str(self.dir / "too large.stl"), "output": str(self.dir / "large.makerbot")}))
         self.assertFalse(made.is_error, made.content)
         self.assertEqual((data(made)["layers"], data(made)["findings"]), (105, []))
+        self.assertRegex(data(made)["sliced_on"], "^this computer$|^the Linux machine")
         self.assertEqual(data(report)["print_bounds_mm"]["x"], [14.76, 45.24])
         self.assertTrue(again.is_error and large.is_error)
         self.assertIn("off the plate", large.content[0].text)
         self.assertEqual(sorted(path.name for path in self.dir.iterdir() if path.suffix != ".stl"), ["cube.makerbot"])
 
-    @unittest.skipUnless(SLICER, "no slicer: set MAKERBOT_SLICER_HOST or run setup.sh")
+    @unittest.skipUnless(SLICER, "no slicer: set MAKERBOT_SLICER_HOST or set up the slicer here")
     def test_supports_clear_findings(self):
         for name in ("shelf", "island"):
             calls = [("slice_model", {"model": str(self.dir / f"{name}.stl"), "output": str(self.dir / f"{name}{on}.makerbot"),
@@ -255,7 +256,7 @@ class Server(unittest.TestCase):
             self.assertTrue(data(without)["findings"], name)
             self.assertEqual(data(with_supports)["findings"], [], name)
 
-    @unittest.skipUnless(SLICER, "no slicer: set MAKERBOT_SLICER_HOST or run setup.sh")
+    @unittest.skipUnless(SLICER, "no slicer: set MAKERBOT_SLICER_HOST or set up the slicer here")
     def test_two_slices_to_one_file(self):
         call = ("slice_model", {"model": str(self.dir / "cube.stl"), "output": str(self.dir / "same.makerbot")})
         async def go():
@@ -263,7 +264,7 @@ class Server(unittest.TestCase):
                 return await asyncio.gather(*(client.call_tool(*call) for _ in range(2)))
         self.assertEqual(sorted(result.is_error for result in asyncio.run(go())), [False, True])
 
-    @unittest.skipUnless(SLICER, "no slicer: set MAKERBOT_SLICER_HOST or run setup.sh")
+    @unittest.skipUnless(SLICER, "no slicer: set MAKERBOT_SLICER_HOST or set up the slicer here")
     def test_raft_is_not_support(self):
         """The slicer gives a 60 degree lean no support, so the finding starts at the bottom."""
         _, (result,) = self.session(("slice_model", {"model": str(self.dir / "lean 60.stl"), "supports": True,

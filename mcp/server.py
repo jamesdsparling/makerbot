@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """MCP server that slices models for the MakerBot Replicator (5th Generation). It never contacts the printer. See docs/mcp.md."""
 
-import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -25,7 +24,8 @@ server = MCPServer(
     "makerbot",
     instructions="Slices STL models into .makerbot files for a MakerBot Replicator (5th Generation) and checks them. It only writes "
                  "files; it can't reach the printer. Tell the user about every finding before they print. No findings does not prove "
-                 "that a model will print well. could_not_check means the model was not checked at those heights: say so.",
+                 "that a model will print well. could_not_check means the model was not checked at those heights: say so. "
+                 "Tell the user what sliced_on says: which computer sliced the model, and why if it was not this one.",
     log_level="WARNING",
 )
 
@@ -35,8 +35,6 @@ def answer(function, *args):
         return function(*args)
     except (slicing.ToolProblem, slicing.tool.SliceError) as error:
         raise ToolError(str(error))
-    except subprocess.TimeoutExpired:
-        raise ToolError(f"slicing took longer than {slicing.TIMEOUT} s and was stopped")
     except (OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
         raise ToolError(f"{type(error).__name__}: {error}")
 

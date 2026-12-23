@@ -71,7 +71,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const canvas = $("plate"), context = canvas.getContext("2d");
-let plate = [252, 199], prints = [], model = null, position = [0, 0], turn = 0, busy = false, hovered = null;
+let slicePy = "slice.py", plate = [252, 199], prints = [], model = null, position = [0, 0], turn = 0, busy = false, hovered = null;
 
 async function call(path, query = {}, body) {
   const response = await fetch(path + "?" + new URLSearchParams(query), path === "/api/state" ? {} :
@@ -110,7 +110,7 @@ function command() {
   const file = $("file").files[0], { layer_height, infill, raft, supports } = settings();
   if (!file || !position.every(Number.isFinite) || invalid()) return "";
   const quote = name => `'./${name.replaceAll("'", `'\\''`)}'`;
-  return ["~/makerbot-slicer/tool/slice.py", quote(file.name), quote(file.name.replace(/\.stl$/i, "") + ".makerbot"),
+  return [slicePy, quote(file.name), quote(file.name.replace(/\.stl$/i, "") + ".makerbot"),
     "-x", position[0], "-y", position[1], "--layer-height", layer_height, "--infill", infill,
     ...(supports ? ["--supports"] : []), ...(raft ? [] : ["--no-raft"])].join(" ");
 }
@@ -224,7 +224,7 @@ async function preview(recentre) {
     const { summary } = answer, size = summary.model_size_mm;
     model = { file, settings: wanted, contact: answer.contact, shadow: shadowPath(answer.shadow),
       bounds: [summary.print_bounds_mm.x, summary.print_bounds_mm.y],
-      about: `Model ${size.join(" x ")} mm. About ${minutes(summary.duration_s)}, ${summary.filament_g} g.` };
+      about: `Model ${size.join(" x ")} mm. About ${minutes(summary.duration_s)}, ${summary.filament_g} g. Sliced on ${summary.sliced_on}.` };
     busy = false;
     moveTo(position.map(value => value || 0));
   } catch (error) {
@@ -253,7 +253,7 @@ $("slice").onclick = async () => {
     const entry = await call("/api/slice", { ...model.settings, name: model.file.name, x: at[0], y: at[1] }, model.file);
     prints.push(entry);
     list();
-    text = `Saved ${entry.file} at X ${at[0]}, Y ${at[1]}. Tick it below once it has been printed.`;
+    text = `Saved ${entry.file} at X ${at[0]}, Y ${at[1]}. Tick it below once it has been printed. Sliced on ${entry.sliced_on}.`;
   } catch (error) { text = error.message; failed = true; }
   if (mine !== turn) return draw();
   busy = false;
@@ -316,6 +316,7 @@ function list() {
   $("clear").disabled = !prints.some(entry => entry.printed);
 }
 function show(state) {
+  slicePy = state.command;
   ({ plate, prints } = state);
   hovered = null;
   $("directory").textContent = `Kept in ${state.directory}. Point at a file to see where it prints.`;

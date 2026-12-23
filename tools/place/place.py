@@ -11,6 +11,7 @@ import json
 import math
 import os
 import re
+import shlex
 import sys
 import tempfile
 import threading
@@ -26,7 +27,7 @@ from urllib.parse import parse_qsl, urlsplit
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "slice"))
 sys.dont_write_bytecode = True  # keep the checkout clean
-import remote
+import dispatch
 import slice as slicer
 
 MAX_STL = 500_000_000  # bytes
@@ -150,6 +151,20 @@ def parse_settings(query):
     return settings, x, y
 
 
+def slice_stl(stl, x, y, settings, host=None):
+    """Slice the STL bytes with the model centred on (x, y). Return the .makerbot bytes and the summary."""
+    options = ["-x", f"{x:.2f}", "-y", f"{y:.2f}",
+               "--layer-height", f"{settings['layer_height']:g}", "--infill", f"{settings['infill']:g}"]
+    options += ["--supports"] * settings["supports"] + ["--no-raft"] * (not settings["raft"])
+    return dispatch.slice_stl(stl, options, host)
+
+
+def slice_command():
+    """Return the shell command of slice.py on this computer or, if there is no slicer here, on the Linux machine."""
+    here = (slicer.slicer_dir() / "root/.packages").is_file()
+    return shlex.quote(str(dispatch.SCRIPT)) if here else "~/makerbot-slicer/tool/slice.py"
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.answer({"/": self.page, "/api/state": self.state})
@@ -172,7 +187,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404, {"error": "Not found."})
         try:
             self.send(200, routes[url.path]())
-        except (BadRequest, slicer.SliceError, remote.SliceFailed) as error:
+        except (BadRequest, slicer.SliceError, dispatch.SliceFailed) as error:
             self.send(422, {"error": str(error)})
         except Exception as error:
             self.log_error("%r", error)
@@ -197,7 +212,8 @@ class Handler(BaseHTTPRequestHandler):
         return (HERE / "page.html").read_bytes()
 
     def state(self):
-        return {"plate": slicer.PLATE[:2], "directory": str(self.server.store.directory), "prints": self.server.store.prints}
+        return {"plate": slicer.PLATE[:2], "directory": str(self.server.store.directory), "prints": self.server.store.prints,
+                "command": slice_command()}
 
     def preview(self):
         """Slice at the centre of the plate to learn the real outline. Nothing is kept."""
@@ -213,7 +229,8 @@ class Handler(BaseHTTPRequestHandler):
         makerbot, summary = self.server.slice(stl, x, y, settings)
         return self.server.store.add(self.query.get("name", ""), makerbot, {
             "position": [x, y], "settings": settings, "bounds": summary["print_bounds_mm"],
-            "duration_s": summary["duration_s"], "filament_g": summary["filament_g"], "contact": contact_area(makerbot)})
+            "duration_s": summary["duration_s"], "filament_g": summary["filament_g"], "contact": contact_area(makerbot),
+            "sliced_on": summary["sliced_on"]})
 
     def printed(self):
         self.server.store.set_printed(self.query.get("id"), self.query.get("value") == "true")
@@ -242,12 +259,13 @@ def make_server(port, directory, slice_stl):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dir", default="~/makerbot-prints", help="where the sliced files and the list are kept (default %(default)s)")
-    parser.add_argument("--host", default=remote.HOST, help="ssh name of the machine with the slicer (default %(default)s)")
+    parser.add_argument("--host", default=dispatch.backup_host(),
+                        help="ssh name of the machine that slices if this computer can't; empty for none (default %(default)s)")
     parser.add_argument("--port", type=int, default=8252, help="default %(default)s")
     parser.add_argument("--no-browser", action="store_true", help="don't open the page")
     args = parser.parse_args()
     try:
-        server = make_server(args.port, args.dir, lambda *job: remote.slice_stl(*job, host=args.host))
+        server = make_server(args.port, args.dir, lambda *job: slice_stl(*job, host=args.host))
     except (OSError, ValueError, KeyError) as error:
         return f"place.py: can't start: {error}"
     url = f"http://127.0.0.1:{server.server_address[1]}/"
