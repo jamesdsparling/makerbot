@@ -21,6 +21,10 @@ from printer import PrinterError
 THUMBNAIL = re.compile(r"(isometric_)?thumbnail_[0-9]{2,4}x[0-9]{2,4}\.png")
 COMMENT = b"MakerBot file"
 MAX_FEEDRATE = 150  # mm/s, the slicer's travel speed and the highest in its files
+# Filament, in mm. The slicer's thickest line (raft, 2.5 x 0.3 mm) takes 0.305 per mm of travel.
+MAX_EXTRUSION = 0.35  # per mm of travel
+MAX_EXTRA = 0.5  # on top of that; the slicer pushes 0.1 extra after each retraction
+MAX_RETRACTION = 1.5  # the slicer retracts 1.0
 
 # Settings in miracle_config that follow from the options of slice.py, with their type.
 VARIABLE = {
@@ -52,8 +56,8 @@ def expect_keys(value, keys, where):
     expect(not different, f"{where} has missing or unexpected keys: {', '.join(map(repr, different[:5]))}")
 
 
-def number(value, low=-math.inf, high=math.inf):
-    return type(value) in (int, float) and math.isfinite(value) and low <= value <= high
+def number(value, low=-1e9, high=1e9):
+    return type(value) in (int, float) and low <= value <= high
 
 
 def read_archive(data):
@@ -113,9 +117,9 @@ def check_meta(meta, temperature):
                "max_extrusion_flow_a_gps", "num_z_layers", "num_z_transitions", "total_commands")
     expect_keys(meta, {*fixed, *amounts, "uuid", "machine_config", "miracle_config", "printer_settings"}, "meta.json")
     for key, value in fixed.items():
-        expect(same(meta[key], value), f"meta.json has {key} {meta[key]!r}, expected {value!r}")
+        expect(same(meta[key], value), f"meta.json has {key} {meta[key]!r:.60}, expected {value!r}")
     for key in amounts:
-        expect(number(meta[key], 0), f"meta.json has {key} {meta[key]!r}")
+        expect(number(meta[key], 0), f"meta.json has {key} {meta[key]!r:.60}")
     expect(isinstance(meta["uuid"], str) and re.fullmatch("[0-9a-f-]{36}", meta["uuid"]), "meta.json has a bad uuid")
 
     settings = meta["printer_settings"]
@@ -156,6 +160,26 @@ def check_toolpath(commands):
         expect(isinstance(command["tags"], list) and all(isinstance(tag, str) for tag in command["tags"]), "bad tags in the toolpath")
 
 
+def check_extrusion(commands, meta):
+    """Compare the extruder positions with the distance travelled and with the amount in meta.json."""
+    moves = [entry["command"]["parameters"] for entry in commands if entry["command"]["function"] == "move"]
+    expect(moves, "the toolpath has no moves")
+    # The extruder starts at 0. Filament pushed back after a retraction is not new, so only positions above the highest one count.
+    highest, spare, place = 0, MAX_EXTRA, None
+    for move in moves:
+        previous, place = place, [move[axis] for axis in "xyz"]
+        travel = math.dist(previous, place) if previous else 0
+        new = max(0, move["a"] - highest)
+        highest += new
+        # Travel allows extrusion only during the same move; what it leaves unused is kept up to MAX_EXTRA.
+        spare = min(MAX_EXTRA, spare + travel * MAX_EXTRUSION - new)
+        expect(spare >= 0, f"a move extrudes too much: {new:g} mm of filament in {travel:g} mm of travel")
+        expect(highest - move["a"] <= MAX_RETRACTION, f"a move retracts too much: {highest - move['a']:g} mm of filament")
+    for key in ("extrusion_distance_mm", "extrusion_distance_a_mm"):
+        expect(abs(moves[-1]["a"] - meta[key]) <= 0.01,
+               f"the toolpath extrudes {moves[-1]['a']:g} mm, but meta.json has {key} {meta[key]:g}")
+
+
 def load_slice_checks():
     path = Path(__file__).resolve().parents[1] / "slice" / "slice.py"
     spec = importlib.util.spec_from_file_location("makerbot_slice", path)
@@ -169,11 +193,14 @@ def check_file(data):
     checks = load_slice_checks()
     try:
         files = read_archive(data)
-        check_meta(read_json(files["meta.json"], "meta.json"), checks.PLA_TEMPERATURE)
-        check_toolpath(read_json(files["print.jsontoolpath"], "the toolpath"))
+        meta = read_json(files["meta.json"], "meta.json")
+        check_meta(meta, checks.PLA_TEMPERATURE)
+        commands = read_json(files["print.jsontoolpath"], "the toolpath")
+        check_toolpath(commands)
+        check_extrusion(commands, meta)
         return checks.check_result(io.BytesIO(data))
     except (BadFile, checks.SliceError) as error:
         raise PrinterError(f"not sent, the file failed the checks: {error}")
     except (zipfile.BadZipFile, zlib.error, struct.error, EOFError, LookupError, TypeError, ValueError, AttributeError,
-            NotImplementedError, RuntimeError) as error:
+            NotImplementedError, OverflowError, RuntimeError) as error:
         raise PrinterError(f"not sent, the file failed the checks: {type(error).__name__}: {error}")

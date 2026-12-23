@@ -325,6 +325,36 @@ class FileCheck(unittest.TestCase):
         for key in META:
             self.refused(makerbot_file({name: value for name, value in META.items() if name != key}), "missing or unexpected keys")
 
+    def test_extrusion(self):
+        def file(*positions, total=None):
+            total = positions[-1][1] if total is None else total
+            meta = {**META, "extrusion_distance_mm": total, "extrusion_distance_a_mm": total}
+            return makerbot_file(meta, [move(x, 0.0, 0.2, a) for x, a in positions])
+
+        # As the slicer does it: retracted at the start, pushed back with 0.1 extra, and retracted at the end.
+        file_check.check_file(file((0.0, -1.0), (0.0, 0.0), (0.0, 0.1), (10.0, 3.1), (10.0, 2.1), (20.0, 2.1), (20.0, 3.1), (20.0, 3.2),
+                                   (30.0, 6.2), (30.0, 5.2)))
+        self.refused(file((0.0, 0.0), (10.0, 1000000)), "extrudes too much")
+        self.refused(file((0.0, 1000000), (10.0, 1000000)), "extrudes too much")
+        self.refused(file((0.0, 0.0), (10.0, 4.1)), "extrudes too much")
+        self.refused(file((0.0, 0.0), *((0.0, i / 10) for i in range(1, 7))), "extrudes too much")  # in small steps
+        self.refused(file((0.0, 0.0), (100.0, 0.0), (100.0, 5.0)), "extrudes too much")  # travel first, then extrude in place
+        self.refused(file((0.0, 0.0), (10.0, 3.0), (10.0, 1.0)), "retracts too much")
+        self.refused(file((0.0, -1000000), (10.0, 0.0)), "retracts too much")
+        self.refused(file((0.0, 0.0), (10.0, 3.0), total=2.0), "extrusion_distance_mm")
+        self.refused(makerbot_file(changed(META, ["extrusion_distance_a_mm"], 2.0)), "extrusion_distance_a_mm")
+        self.refused(makerbot_file(toolpath=TOOLPATH[2:]), "no moves")
+
+    def test_huge_numbers(self):
+        huge = 10 ** 400
+        for key in ("num_z_layers", "extrusion_distance_mm", "extruder_temperature"):
+            self.refused(makerbot_file(changed(META, [key], huge)), key)
+        self.refused(makerbot_file(changed(META, ["printer_settings", "infill"], huge)), "printer_settings")
+        self.refused(makerbot_file(changed(META, ["miracle_config", "layerHeight"], huge)), "layerHeight")
+        for key in ("x", "a", "feedrate"):
+            for value in (huge, -huge):
+                self.refused(makerbot_file(toolpath=changed(TOOLPATH, [1, "command", "parameters", key], value)), "bad parameters")
+
     def test_repeated_keys_and_odd_json(self):
         meta, toolpath = json.dumps(META), json.dumps(TOOLPATH)
         self.refused(makerbot_file('{"extruder_temperature": 280, ' + meta[1:]), "repeated key")

@@ -29,9 +29,14 @@ a file that differs is refused, also when the difference is harmless:
   and one copy of `maxSparseFillThickness`. Those only need the right type and a plausible value.
 - **Toolpath:** only `move`, `toggle_fan` and `fan_duty`, each with exactly its known fields. A `move` has x, y, z, a and a feedrate up to
   150 mm/s, and is never relative.
+- **Extrusion:** the last `a` must match both extrusion distances in `meta.json` within 0.01 mm. New filament is limited to 0.35 mm per mm of
+  travel plus 0.5 mm that travel must earn back, and a retraction to 1.5 mm. In the slicer's files these are at most 0.305 (the raft's
+  2.5 x 0.3 mm lines), 0.1 (extra after each retraction) and 1.0.
 
 Tested on 2026-12-23 with 192 slices of an overhanging model (six layer heights from 0.1 to 0.3 mm, infill 0 to 100%, with and without
-supports and raft), and with the three cubes from #6: all pass. When `slice.py` gets a new option or slicer version, this check can start
+supports and raft), and with the three cubes from #6: all pass. The extrusion limits
+were measured on 276 other slices of four models (0.1 to 0.3 mm, infill 0 to 100%, with and without supports and raft) and on the same three
+cubes: all pass. When `slice.py` gets a new option or slicer version, this check can start
 refusing its files. Compare the new files with old ones before changing `SETTINGS` or `VARIABLE`.
 
 On the printer it refuses when something is running or the name is already taken.
