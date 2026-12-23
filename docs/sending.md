@@ -16,8 +16,16 @@ installed; `nix-collect-garbage` removes them and the next run downloads them ag
 answered, including its serial number.
 
 `upload` stops before contacting the printer unless the file passes the checks of `slice.py` (`replicator_5`, `mk12`, 215 C, inside the
-build volume). It also refuses a file that asks for heat elsewhere: another `toolhead_0_temperature`, a heated chamber or plate, or a
-temperature command in the toolpath. On the printer it refuses when something is running or the name is already taken.
+build volume). `slice.py` only looks at `move` commands, so `upload` also refuses:
+
+- A toolpath with any command other than `move`, `toggle_fan` and `fan_duty`. Files from `slice.py` contain only these: seen in the cubes
+  from #6 and in four files of an overhanging model, with and without supports and raft, at 0.1, 0.2 and 0.3 mm layers.
+- A top-level `meta.json` key with "temperature" in its name that is unknown or has another value than 215 C for the extruder and 0 for
+  the chamber, the plate and the build plane. Null is accepted too.
+
+On the printer it refuses when something is running or the name is already taken.
+
+Ctrl-C takes effect after the current call, at most a few seconds later on a working connection. The printer then deletes the part it has.
 
 ## Uploading without printing
 
@@ -38,6 +46,15 @@ The evidence is `kaiten`, the printer's own service, in firmware 2.6.1. In that 
 1020, so later line numbers are about 14 lower in 2.6.1). Line numbers are those of the copies. "Desktop" is `conveyor` 3.10.1,
 `machine/birdwing.py`.
 
+To repeat the comparison, copy `.re/firmware/2.6.1/bundle/rootfs` (a UBIFS image) to an empty directory on the Linux machine and run
+this there. Then run `shasum -a 256` on the same four files in the reference directory above.
+
+    nix shell nixpkgs#ubi_reader -c ubireader_extract_files -o out rootfs
+    cd out/usr/lib/python3.4/site-packages/kaiten
+    sha256sum transfer.py usb.py jsonrpc.py json_reader.py
+
+Done on 2026-12-23, all four equal. The hashes start with `5361ff9a`, `007d70cc`, `21775351` and `a871ecb7`, in that order.
+
 | Call | Effect on the printer | Printer | Desktop |
 |---|---|---|---|
 | `handshake` | None. Returns model, firmware and serial number | `server.py:1371`, `527-552` | 1908 |
@@ -54,10 +71,14 @@ The printer puts `/home` in front of every path (`transfer.py`, `_chroot_file_pa
 
 - Vendor 0x23C1, product 5, a printer-class interface with one bulk endpoint each way (Desktop, `connection.py:58-155`). JSON objects
   follow each other without a separator. Desktop writes at most 8192 bytes at a time, and so does this.
-- The end of a USB transfer is a packet that is not full. When only full packets are left, the last byte is sent on its own, so the
-  printer's driver does not wait for more. This is a precaution, not something seen on the printer.
-- The printer drops a USB client that leaves a message unread for 5 seconds (`usb.py`, `USBTimeoutGenerator`). After an interrupted
-  upload, wait 10 seconds before the next command.
+- A USB transfer normally ends with a packet that is not full. When the last chunk is shorter than 8192 bytes but has only full
+  packets, its last byte is sent on its own, so the printer's driver does not wait for more. This is a precaution, not something seen
+  on the printer.
+- The exception is a last chunk of exactly 8192 bytes, as in every full 32768-byte block: it is sent whole, with no short packet after
+  it. Desktop does the same (`connection.py`, `UsbPrinterConnection.write`, `cap = 8192`), with the same block size.
+- If a write fails halfway, the printer may take the next command for the rest of the file. It drops a USB client that leaves a message
+  unread for 5 seconds (`usb.py`, `USBTimeoutGenerator`), so wait 10 seconds. That this always recovers is not certain: if `status`
+  still gets no answer, restart the printer.
 - When an upload fails with the cable still connected, the program ends it with a wrong CRC, so the printer deletes the part it has.
   After a disconnect it can't: an incomplete file may stay, and the program says so. Delete it on the printer's screen.
 - `usb_transport.py` is the only file that knows about USB. A network transport needs the same `read`, `write` and `close`, plus the

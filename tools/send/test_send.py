@@ -6,6 +6,7 @@ import errno
 import io
 import json
 import re
+import signal
 import sys
 import tempfile
 import types
@@ -101,7 +102,9 @@ class Upload(unittest.TestCase):
         self.assertEqual(simulated.files, {})
 
     def test_disconnect(self):
-        self.assertIn("incomplete a.makerbot", self.fails(SimulatedPrinter(drop_after=50000), client.PrinterError, "lost the connection"))
+        text = self.fails(SimulatedPrinter(drop_after=50000), client.PrinterError, "^lost the connection")
+        self.assertIn("incomplete a.makerbot", text)
+        self.assertIn("Wait 10 seconds", text)
 
     def test_refusals(self):
         for method in ("put_init", "put_raw", "put_term"):
@@ -119,6 +122,30 @@ class Upload(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             connected(simulated).upload("a.makerbot", DATA, mock.Mock(side_effect=KeyboardInterrupt))
         self.assertEqual(simulated.files, {})
+
+    def test_ctrl_c_during_a_write(self):
+        for presses in ((50000,), (50000, 50001, 65900)):  # inside the second block, also pressed again
+            simulated = SimulatedPrinter(interrupt_at=presses)
+            with self.assertRaises(KeyboardInterrupt):
+                connected(simulated).upload("a.makerbot", DATA)
+            self.assertEqual(simulated.files, {})
+            connected(simulated).upload("a.makerbot", DATA)
+            self.assertEqual(simulated.files, {"things/a.makerbot": DATA})
+
+    def test_ctrl_c_and_the_file_stays(self):
+        simulated = SimulatedPrinter(silent=("put_term",))
+        with self.assertRaisesRegex(client.PrinterError, r"^stopped\nAn incomplete a.makerbot"):
+            connected(simulated).upload("a.makerbot", DATA, mock.Mock(side_effect=KeyboardInterrupt))
+
+    def test_ctrl_c_too_late(self):
+        class Late(SimulatedPrinter):
+            def do_put_term(self, **params):
+                super().do_put_term(**params)
+                signal.raise_signal(signal.SIGINT)
+
+        simulated = Late()
+        self.fails(simulated, client.PrinterError, "^stopped too late: a.makerbot is complete")
+        self.assertEqual(simulated.files, {"things/a.makerbot": DATA})
 
     def test_nothing_is_written_when_busy_or_taken(self):
         busy = {**STATUS, "current_process": {"name": "PrintProcess", "step": "printing"}}
@@ -188,8 +215,11 @@ class Command(unittest.TestCase):
     def test_unchecked_files_never_reach_the_printer(self):
         bad = [makerbot_file({key: value}) for key, value in (
             ("bot_type", "mini_4"), ("tool_type", "mk13"), ("extruder_temperature", 230), ("toolhead_0_temperature", 230),
-            ("extruder_temperatures", [230]), ("chamber_temperature", 60), ("platform_temperature", 60))]
-        bad += [makerbot_file(moves=((0, 0, 0.2, 0), (200, 0, 0.2, 1))), makerbot_file(extra=["set_toolhead_temperature"]),
+            ("extruder_temperatures", [230]), ("chamber_temperature", 60), ("platform_temperature", 60),
+            ("build_plane_temperature", 60), ("toolhead_1_temperature", 215), ("bed_Temperature", 0))]
+        bad += [makerbot_file(extra=[name]) for name in (
+            "set_toolhead_temperature", "heat", "set_heater_duty", "load_print_meta_settings", "move_axis", "set_position", "home_axis")]
+        bad += [makerbot_file(moves=((0, 0, 0.2, 0), (200, 0, 0.2, 1))),
                 b"not a zip", makerbot_file()[:-30]]
         for data in bad:
             self.file.write_bytes(data)
@@ -197,6 +227,10 @@ class Command(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("failed the checks", err)
             connect.assert_not_called()
+
+    def test_what_the_slicer_writes_is_accepted(self):
+        send.check_file(makerbot_file({"build_plane_temperature": 0, "chamber_temperature": None, "extruder_temperatures": [215]},
+                                      extra=["toggle_fan", "fan_duty"]))
 
     def test_errors_are_one_message(self):
         code, _, err, _ = self.run_main("upload", self.file)

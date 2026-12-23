@@ -4,9 +4,11 @@ A transport moves the bytes and knows nothing about the calls. It has write(data
 moment) and close(), and raises Disconnected when the printer is gone. usb_transport.py is the only one so far.
 """
 
+import contextlib
 import json
 import random
 import re
+import signal
 import time
 import zlib
 
@@ -80,6 +82,19 @@ def encode(method, params, call_id, block=None):
     return json.dumps({"jsonrpc": "2.0", "id": call_id, "method": method, "params": params}).encode("ascii")
 
 
+@contextlib.contextmanager
+def uninterrupted():
+    """Hold back Ctrl-C until the block is done. If the block fails, its error is raised instead. Main thread only."""
+    pressed = []
+    previous = signal.signal(signal.SIGINT, lambda *_: pressed.append(True))
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    if pressed:
+        signal.raise_signal(signal.SIGINT)
+
+
 class Printer:
     def __init__(self, transport, timeout=10.0):
         self._transport = transport
@@ -87,7 +102,6 @@ class Printer:
         self._decoder = json.JSONDecoder()
         self._received = ""
         self._id = random.randrange(1, 1 << 30)  # so an answer left over from an earlier run never matches
-        self._mid_write = False
 
     def connect(self):
         """Throw away what an earlier connection left behind, then check that this is the right printer."""
@@ -102,15 +116,23 @@ class Printer:
         return info
 
     def call(self, method, params=None, block=None, timeout=None):
-        """Send one call and return its result. The printer's notifications in between are ignored."""
-        self._id += 1
-        message = encode(method, params or {}, self._id, block)
-        self._mid_write = True
-        self._transport.write(message)
-        if block is not None:
-            self._transport.write(block)
-        self._mid_write = False
-        deadline = time.monotonic() + (timeout or self._timeout)
+        """Send one call and return its result. The printer's notifications in between are ignored.
+
+        Ctrl-C waits for the answer: a printer left with half a block would take the next call for file data.
+        """
+        with uninterrupted():
+            self._id += 1
+            message = encode(method, params or {}, self._id, block)
+            try:
+                self._transport.write(message)
+                if block is not None:
+                    self._transport.write(block)
+            except Disconnected as error:
+                raise Disconnected(f"{error}\nWait 10 seconds before the next command.") from error
+            return self._answer(method, timeout or self._timeout)
+
+    def _answer(self, method, timeout):
+        deadline = time.monotonic() + timeout
         while True:
             for reply in self._messages():
                 if not isinstance(reply, dict) or "method" in reply or reply.get("id") not in (self._id, None):
@@ -159,17 +181,27 @@ class Printer:
         # The printer itself would overwrite without asking.
         if name.lower() in (stored.lower() for stored in self.stored_files()):
             raise PrinterError(f"the printer already has a file {name}; choose another name with --name")
+        finished = False
         try:
-            self._send_file(name, data, progress)
+            crc = self._send_blocks(name, data, progress)
+            with uninterrupted():
+                self.call("put_term", {"file_id": FILE_ID, "length": len(data), "crc": crc}, timeout=3 * self._timeout)
+                finished = True
+                if name not in self.stored_files():
+                    raise PrinterError(f"the printer accepted {name} but does not list it")
         except (PrinterError, KeyboardInterrupt) as error:
-            if self._abandon(name, error):
+            if finished and isinstance(error, PrinterError):
                 raise
-            raise PrinterError(f"{error or 'stopped'}\nAn incomplete {name} may be left on the printer. Don't print it: delete it "
-                               "on the printer's screen.") from error
-        if name not in self.stored_files():
-            raise PrinterError(f"the printer accepted {name} but does not list it")
+            if finished:
+                raise PrinterError(f"stopped too late: {name} is complete on the printer") from error
+            with uninterrupted():
+                if self._abandon(name, error):
+                    raise
+                raise PrinterError(f"{str(error) or 'stopped'}\nAn incomplete {name} may be left on the printer. Don't print it: "
+                                   "delete it on the printer's screen.") from error
 
-    def _send_file(self, name, data, progress):
+    def _send_blocks(self, name, data, progress):
+        """Send everything but the closing put_term. Return the CRC32 for it."""
         self.call("put_init", {"file_path": f"{STORAGE}/{name}", "file_id": FILE_ID, "block_size": BLOCK, "length": len(data)})
         crc = 0
         for start in range(0, len(data), BLOCK):
@@ -177,11 +209,11 @@ class Printer:
             self.call("put_raw", {"file_id": FILE_ID, "length": len(block)}, block)
             crc = zlib.crc32(block, crc)
             progress(start + len(block), len(data))
-        self.call("put_term", {"file_id": FILE_ID, "length": len(data), "crc": crc}, timeout=3 * self._timeout)
+        return crc
 
     def _abandon(self, name, error):
         """End a failed upload with a wrong CRC, which makes the printer delete the file. Return whether it is gone."""
-        if isinstance(error, Disconnected) or self._mid_write:
+        if isinstance(error, Disconnected):
             return False
         try:
             try:
@@ -189,5 +221,5 @@ class Printer:
             except Refused:
                 pass  # always: the CRC is wrong, or the printer had already dropped the upload
             return name not in self.stored_files()
-        except (PrinterError, KeyboardInterrupt):
+        except PrinterError:
             return False

@@ -70,8 +70,8 @@ class UsbTransport:
         sent = 0
         while sent < len(data):
             chunk = data[sent : sent + WRITE_SIZE]
-            # USB marks the end of a transfer with a packet that is not full. Without one the printer's driver keeps waiting,
-            # so when only full packets are left, hold back one byte and send it on its own.
+            # A last chunk of only full packets gives the printer no sign that it is the end, so hold back one byte and send it
+            # on its own. A last chunk of WRITE_SIZE goes out as it is, as Desktop sent it: see docs/sending.md.
             if len(chunk) < WRITE_SIZE and len(chunk) % self._out.wMaxPacketSize == 0:
                 chunk = chunk[:-1]
             try:

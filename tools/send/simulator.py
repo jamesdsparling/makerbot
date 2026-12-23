@@ -5,6 +5,7 @@ counting braces, put_raw switches to raw bytes until `length` have arrived, and 
 """
 
 import json
+import signal
 import zlib
 
 from printer import Disconnected
@@ -18,7 +19,7 @@ STATUS = {"api_version": "1.9.0", "current_process": None, "toolheads": {"extrud
 
 class SimulatedPrinter:
     def __init__(self, files=None, handshake=HANDSHAKE, status=STATUS, stale=b"", refuse=None, silent=(), flip_byte=None,
-                 drop_after=None, read_size=7):
+                 drop_after=None, interrupt_at=(), read_size=7):
         self.files = dict(files or {})  # what is under /home, by path
         self.calls = []  # (method, params) of everything received
         self.closed = False
@@ -27,6 +28,7 @@ class SimulatedPrinter:
         self._silent = silent  # methods that get no answer
         self._flip_byte = flip_byte  # damage this byte of the file on its way
         self._drop_after = drop_after  # the cable comes out after this many bytes
+        self._interrupt_at = interrupt_at  # Ctrl-C is pressed when these many bytes have arrived
         self._read_size = read_size
         self._out = bytearray(stale)
         self._json = bytearray()
@@ -50,6 +52,8 @@ class SimulatedPrinter:
             if self._drop_after is not None and self._received >= self._drop_after:
                 raise Disconnected("lost the connection to the printer: simulated")
             self._received += 1
+            if self._received in self._interrupt_at:
+                signal.raise_signal(signal.SIGINT)
             self._take(byte)
 
     def close(self):

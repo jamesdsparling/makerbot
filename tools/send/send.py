@@ -19,6 +19,9 @@ from usb_transport import UsbTransport
 MK12 = {1: "11.0", 2: "11.1", 3: "11.2", 4: "11.3", 5: "12.0", 6: "12.5", 7: "12.1", 9: "12.2", 10: "12.2.1", 11: "12.3",
         12: "12.4", 13: "12.6"}
 
+# All that slice.py's files contain, with and without supports. Anything else could heat, move or change a setting unchecked.
+FUNCTIONS = {"move", "toggle_fan", "fan_duty"}
+
 
 def load_slice_checks():
     path = Path(__file__).resolve().parents[1] / "slice" / "slice.py"
@@ -36,15 +39,16 @@ def check_file(data):
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             meta = json.loads(archive.read("meta.json"))
             commands = json.loads(archive.read("print.jsontoolpath"))
-        # slice.py checks extruder_temperature. These are the other places a file could ask for heat.
-        allowed = {"toolhead_0_temperature": (checks.PLA_TEMPERATURE,), "chamber_temperature": (0,), "platform_temperature": (0,),
-                   "extruder_temperatures": ([checks.PLA_TEMPERATURE],)}
-        for key, values in allowed.items():
-            if meta.get(key) is not None and meta[key] not in values:
-                raise checks.SliceError(f"meta.json has {key} {meta[key]!r}")
+        # The temperatures meta.json may give; any of them may also be null.
+        pla = checks.PLA_TEMPERATURE
+        known = {"extruder_temperature": pla, "extruder_temperatures": [pla], "toolhead_0_temperature": pla,
+                 "chamber_temperature": 0, "platform_temperature": 0, "build_plane_temperature": 0}
+        for key, value in meta.items():
+            if "temperature" in key.lower() and (key not in known or value not in (None, known[key])):
+                raise checks.SliceError(f"meta.json has {key} {value!r}")
         for entry in commands:
-            if "temperature" in entry["command"]["function"]:
-                raise checks.SliceError("the toolpath changes the temperature")
+            if entry["command"]["function"] not in FUNCTIONS:
+                raise checks.SliceError(f"the toolpath has a command that is not allowed: {entry['command']['function']!r}")
     except (checks.SliceError, zipfile.BadZipFile, KeyError, TypeError, ValueError, AttributeError) as error:
         detail = "" if isinstance(error, checks.SliceError) else type(error).__name__ + ": "
         raise PrinterError(f"not sent, the file failed the checks: {detail}{error}")
