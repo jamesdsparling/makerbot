@@ -4,7 +4,6 @@ The model is cut into layers, and each layer is compared with the one below it. 
 All positions are in plate coordinates (X0 Y0 is the plate's centre). Heights are measured from the bottom of the model.
 """
 
-import itertools
 import math
 from collections import Counter
 
@@ -23,28 +22,10 @@ MIN_THIN_LENGTH = 2.0  # mm; shorter thin pieces are the tips of sharp corners
 MIN_THIN_HEIGHT = 0.6  # mm; lower thin pieces are the tops of ridges
 SUPPORT_REACH = 2.5  # mm; support lines are 2 mm apart
 MIN_ISLAND_AREA = 0.5  # mm2; smaller ones that join the model within MIN_THIN_HEIGHT are only the lowest tip of a curve
-GAP = 0.005  # mm; corners closer than this are the same corner
-LARGE_GAP = 0.05  # mm; used for an outline that does not close with the small one
+GAP = 0.05  # mm; wider gaps in an outline are not closed
+SHIFTS = (0, 0.01, -0.01)  # mm; heights to try, since a level surface exactly at the first one may be uneven
 GRID = 0.0001  # mm; geometry is rounded to this, which keeps shapely from failing on nearly equal lines
 MAX_FINDINGS = 50
-
-
-def weld(points, tolerance):
-    """Join points closer than the tolerance. Return for each point the index of the one that stands for it."""
-    # Cells are twice the tolerance wide. Two close points share a cell in at least one of the shifted grids.
-    grids = []
-    for shift in itertools.product((0, 0.5), repeat=points.shape[1]):
-        cells = np.floor(points / (2 * tolerance) + shift).astype(np.int64)
-        grids.append(np.unique(cells, axis=0, return_inverse=True)[1].reshape(-1))
-    label = np.arange(len(points))
-    while True:
-        old = label
-        for cell in grids:
-            lowest = np.full(len(points), len(points))
-            np.minimum.at(lowest, cell, label)
-            label = lowest[cell]
-        if np.array_equal(old, label):
-            return label
 
 
 class Mesh:
@@ -54,17 +35,27 @@ class Mesh:
         points = np.asarray(corners, dtype=np.float64).reshape(-1, 3)
         self.low, self.high = points.min(axis=0), points.max(axis=0)
         self.points, index = np.unique(points, axis=0, return_inverse=True)
-        faces = weld(self.points, GAP)[index.reshape(-1, 3)]
+        faces = index.reshape(-1, 3)
         distinct = (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 2] != faces[:, 0])
         self.faces = faces[distinct]
         z = self.points[:, 2][self.faces]
         self.bottom, self.top = z.min(axis=1), z.max(axis=1)
 
     def section(self, z):
-        """Return (area, fault): the solid area of the model at height z, and a point where its outline is broken or None.
+        """Return (area, fault): the solid area of the model at height z, and a point where it could not be read or None.
 
-        Bodies may overlap or touch; cavities are left open.
+        The area is None when an outline is open. With a fault and an area, only a body at the fault is missing from the area.
         """
+        first = None
+        for shift in SHIFTS:
+            result = self._section(z + shift)
+            if result[1] is None:
+                return result
+            first = first or result
+        return first
+
+    def _section(self, z):
+        """Read one exact height. Bodies may overlap or touch; cavities are left open."""
         faces = self.faces[(self.bottom < z) & (self.top >= z)]
         if not len(faces):
             return shapely.Polygon(), None
@@ -72,33 +63,45 @@ class Mesh:
         under = self.points[:, 2] < z
         # Each triangle has one edge going up through z and one going down. The cut runs from the first to the second, so
         # the solid is always on the same side of it.
-        raw = np.stack([self._cross(starts[edge], ends[edge], z) for edge in
+        cut = np.stack([self._cross(starts[edge], ends[edge], z) for edge in
                         (under[starts] & ~under[ends], ~under[starts] & under[ends])], axis=1)
-        for gap in (GAP, LARGE_GAP):
-            cut, fault = self._join(raw, gap)
-            if fault is None:
-                break
+        bridges, fault = self._close(cut)
         if fault is not None:
-            return shapely.Polygon(), fault
-        area = self._solid(cut)
-        size = np.ptp(raw.reshape(-1, 2), axis=0).max()
-        return area, raw[0, 0] if area.is_empty and size > LARGE_GAP else None
+            return None, fault
+        area = self._solid(np.concatenate([cut, bridges]))
+        # Every cut has to be in the area or on its edge. Otherwise a body was lost, for example one without thickness.
+        middles = cut.mean(axis=1)
+        lost = np.flatnonzero(~shapely.dwithin(shapely.points(middles), area, GAP))
+        return area, middles[lost[0]] if len(lost) else None
 
     @staticmethod
-    def _join(cut, gap):
-        """Join the ends of the cuts. Return the cuts, and an end where they don't make closed outlines or None."""
-        ends = cut.reshape(-1, 2)
-        index = weld(ends, gap)
+    def _close(cut):
+        """Return short lines that close the gaps in the outlines, and an end where a gap is too wide or None.
+
+        The cuts themselves stay as they are, so closing a gap can't change or remove another outline.
+        """
+        ends, index = np.unique(cut.reshape(-1, 2), axis=0, return_inverse=True)
         start, end = index.reshape(-1, 2).T
         # In closed outlines as many cuts leave a point as arrive there.
-        balance = np.bincount(start, minlength=len(ends)) - np.bincount(end, minlength=len(ends))
-        loose = np.flatnonzero(balance)
-        joined = ends[index].reshape(-1, 2, 2)[start != end]
-        return joined, ends[loose[0]] if len(loose) else None
+        balance = np.bincount(end, minlength=len(ends)) - np.bincount(start, minlength=len(ends))
+        stops = ends[np.repeat(np.arange(len(ends)), np.maximum(balance, 0))]
+        goes_on = ends[np.repeat(np.arange(len(ends)), np.maximum(-balance, 0))]
+        if not len(stops):
+            return np.empty((0, 2, 2)), None
+        tree = shapely.STRtree(shapely.points(goes_on))
+        one, other = tree.query(shapely.points(stops), predicate="dwithin", distance=GAP)
+        nearest_first = np.argsort(np.linalg.norm(stops[one] - goes_on[other], axis=1), kind="stable")
+        partner, taken = {}, set()
+        for i, j in zip(one[nearest_first].tolist(), other[nearest_first].tolist()):
+            if i not in partner and j not in taken:
+                partner[i] = j
+                taken.add(j)
+        for i, stop in enumerate(stops):
+            if i not in partner:
+                return np.empty((0, 2, 2)), stop
+        return np.stack([stops, goes_on[[partner[i] for i in range(len(stops))]]], axis=1), None
 
     def _solid(self, cut):
-        if not len(cut):
-            return shapely.Polygon()
         cells = shapely.get_parts(shapely.polygonize([shapely.union_all(shapely.linestrings(cut), grid_size=GRID)]))
         if not len(cells):
             return shapely.Polygon()
@@ -239,7 +242,7 @@ def thin_pieces(area):
         if core.is_empty:
             pieces.append(part)
             continue
-        rest = minus(part, core.buffer(radius + 0.001, join_style="mitre"))
+        rest = minus(part, core.buffer(radius + 0.005, join_style="mitre"))
         pieces += [piece for piece in polygons(rest) if piece.length / 2 >= MIN_THIN_LENGTH]
     return pieces
 
@@ -272,7 +275,7 @@ def not_checked(unread, layer_height, count):
         layers = f"{run['last'] - run['first'] + 1} of {count} layers"
         message = f"The model is empty here ({layers}): it has a gap, or its mesh is broken." if run["gap"] else \
             f"COULD NOT BE CHECKED ({layers}): the mesh is broken here, for example at this position. Problems at these heights " \
-            "are not reported. Repair the model and check again."
+            "may be missing from this list. Repair the model and check again."
         findings.append({
             "check": "could_not_check", "x_mm": round(run["x"], 2), "y_mm": round(run["y"], 2),
             "height_mm": [round(run["first"] * layer_height, 2), round((run["last"] + 1) * layer_height, 2)], "message": message,
@@ -301,19 +304,25 @@ def check(corners, layer_height, raft, supports=None):
     middle = (mesh.low + mesh.high)[:2] / 2
     below = None  # the layer below, if it could be read
     unread = []  # (layer, x, y, whether it is a gap)
+    broken = None  # where the layer below could not be read
     for layer in range(count):
         try:
             area, fault = mesh.section(min((layer + 0.5) * layer_height, height * (1 - 1e-6)))
-            if fault is None:
+            if area is not None:
                 found = compare(area, below, allowed, supports(layer * layer_height) if supports else [])
         except shapely.errors.GEOSException:  # raised for outlines that are too tangled
-            fault = middle
+            area, fault = None, middle
         if fault is not None:
             unread.append((layer, *fault.tolist(), False))
+        if area is None:
             active = {kind: [] for kind in trails}
-            below = None
+            below, broken = None, fault
             continue
-        if area.is_empty and layer < count - 1:
+        if broken is not None and fault is None:
+            # Nothing to compare this layer with, so its overhangs and islands are unknown.
+            unread.append((layer, *broken.tolist(), False))
+        broken = None
+        if area.is_empty and fault is None and layer < count - 1:
             unread.append((layer, *middle.tolist(), True))
         if layer == 0:
             findings += small_contact(area, height, raft)

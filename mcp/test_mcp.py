@@ -47,6 +47,18 @@ def cylinder(radius, depth, origin, inside_out=False, sides=48):
     return result
 
 
+def rod(radius, height, segment):
+    """An upright cylinder at X0 Y0, with sides of about the given length."""
+    sides = round(2 * math.pi * radius / segment)
+    ring = [(radius * math.cos(2 * math.pi * i / sides), radius * math.sin(2 * math.pi * i / sides)) for i in range(sides)]
+    result = []
+    for (x0, y0), (x1, y1) in zip(ring, ring[1:] + ring[:1]):
+        for face in (((x0, y0, 0), (x1, y1, 0), (x1, y1, height)), ((x0, y0, 0), (x1, y1, height), (x0, y0, height)),
+                     ((0, 0, 0), (x1, y1, 0), (x0, y0, 0)), ((0, 0, height), (x0, y0, height), (x1, y1, height))):
+            result += [value for corner in face for value in corner]
+    return result
+
+
 def nudge(triangles, size):
     """Move every corner of every triangle by its own small amount, so that no two triangles share a corner exactly."""
     random = Random(4)
@@ -108,8 +120,9 @@ class Checks(unittest.TestCase):
 
     def test_hole_top(self):
         findings = self.check(box((30, 20, 30)) + cylinder(10, 20, (15, 0, 15), inside_out=True))[0]
-        self.assertEqual({item["check"] for item in findings}, {"steep_overhang"})
-        self.assertGreater(findings[0]["height_mm"][0], 20)
+        # The hole's ends are closed by surfaces without thickness, which is reported as well.
+        self.assertEqual({item["check"] for item in findings}, {"could_not_check", "steep_overhang"})
+        self.assertGreater(findings[-1]["height_mm"][0], 20)
 
     def test_small_gaps_are_closed(self):
         """Corners that are nudged apart give the same findings."""
@@ -127,6 +140,34 @@ class Checks(unittest.TestCase):
             self.assertEqual([item["check"] for item in findings], ["steep_overhang"])
             self.assertEqual(findings[0]["height_mm"][0], 15.0)
 
+    def test_fine_body_next_to_another(self):
+        """Closing gaps must not swallow a body whose outline has short segments."""
+        sound = box((20, 20, 5), (40, 0, 0))
+        gap = sound[:]
+        gap[36] += 0.02  # one corner of one side triangle
+        for radius, segment, other, expected in ((5, 0.031, gap, ["steep_overhang"]), (1.5, 0.0047, sound, ["small_first_layer_contact", "steep_overhang"])):
+            with self.subTest(radius=radius):
+                triangles = rod(radius, 10, segment) + box((30, 30, 3), (-15, -15, 10)) + other
+                area, fault = slicing.checks.Mesh(triangles).section(4.9)
+                self.assertIsNone(fault)
+                self.assertAlmostEqual(area.area, 400 + math.pi * radius ** 2, delta=0.1)
+                findings = self.check(triangles)[0]
+                self.assertEqual([item["check"] for item in findings], expected, findings)
+                self.assertEqual(findings[-1]["height_mm"][0], 10.0)
+
+    def test_lost_body_is_reported(self):
+        """A body that has no area is reported, also when another body is fine."""
+        sheet = box((20, 0, 10), (0, 40, 0))
+        findings = self.check(CUBE + sheet)[0]
+        self.assertEqual((findings[0]["check"], findings[0]["height_mm"]), ("could_not_check", [0.0, 10.0]))
+
+    def test_layer_after_a_broken_one_is_reported(self):
+        """The mesh is broken only just under the cap, so the cap's underside can't be judged."""
+        band = box((10, 10, 0.2), (0, 0, 14.8))
+        triangles = box((10, 10, 14.8)) + band[:36] + band[45:] + box((30, 30, 4), (-10, -10, 15))
+        findings = self.check(triangles)[0]
+        self.assertEqual([(item["check"], item["height_mm"]) for item in findings], [("could_not_check", [14.8, 15.2])])
+
     def test_broken_mesh_is_reported(self):
         # The cube without one triangle of a side, and with one side triangle facing the wrong way.
         side = CUBE[36:45]
@@ -137,7 +178,7 @@ class Checks(unittest.TestCase):
         # Nothing but a wall without thickness between two solid blocks.
         sheet = [value for corner in ((0, 0, 5), (20, 0, 5), (20, 0, 10), (0, 0, 5), (20, 0, 10), (0, 0, 10)) for value in corner]
         findings = self.check(box((20, 20, 5)) + box((20, 20, 5), (0, 0, 10)) + sheet)[0]
-        self.assertEqual((findings[0]["check"], findings[0]["height_mm"]), ("could_not_check", [5.0, 10.0]))
+        self.assertEqual((findings[0]["check"], findings[0]["height_mm"]), ("could_not_check", [5.0, 10.2]))
 
     def test_gap_is_reported(self):
         findings = self.check(box((20, 20, 5)) + box((20, 20, 5), (0, 0, 10)))[0]
