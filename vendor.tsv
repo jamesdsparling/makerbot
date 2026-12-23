@@ -97,6 +97,7 @@ md5:7c4898245b4d40edd981612bd07564d0	287972	makerbot-desktop/fedora-21-x86_64/ma
 md5:a3c5d854f885c41fc83f8f574dc8f34d	168744332	makerbot-desktop/fedora-21-x86_64/makerware-3.6.0-1.fc21.x86_64.rpm	https://downloads.makerbot.com/makerware/yum/Fedora/21/x86_64/makerware-3.6.0-1.fc21.x86_64.rpm
 md5:17f06e1b43edd9f236b1712de5bfab07	161488	makerbot-desktop/fedora-21-x86_64/mb_pyserial-3.6.0-1.fc21.x86_64.rpm	https://downloads.makerbot.com/makerware/yum/Fedora/21/x86_64/mb_pyserial-3.6.0-1.fc21.x86_64.rpm
 md5:b41609a22f6c858d6b756662f26e336a	141440	makerbot-desktop/fedora-21-x86_64/mw-scons-tools-3.6.0-1.fc21.x86_64.rpm	https://downloads.makerbot.com/makerware/yum/Fedora/21/x86_64/mw-scons-tools-3.6.0-1.fc21.x86_64.rpm
-sha256:7487ac32b967a569f47dbd7340e2362efb7985187d9d6b78dcdd1f47f9d201f8	64320238	firmware/2.6.3/firmware_replicator_release_2_6_3_736_5.zip	https://firmware.makerbot.com/bwfw/firmware_replicator_release_2_6_3_736_5.zip
 sha256:5197755e24f3f11d354b8920b95dbaed20049ad4cea70656d2a7f7e98171a2c3	153916373	prusaslicer/PrusaSlicer-2.9.8.dmg	https://github.com/prusa3d/PrusaSlicer/releases/download/version_2.9.8/PrusaSlicer-2.9.8.dmg
 sha256:e1da057ac040c6496d265605e280e41001b0aaeb25b473eba5da8a132cf0e466	96720288	prusaslicer/PrusaSlicer-2.9.8-setup.exe	https://github.com/prusa3d/PrusaSlicer/releases/download/version_2.9.8/PrusaSlicer-2.9.8-setup.exe
+md5:ec7348ff1c675230c8c558e06807718b	64320520	firmware/2.6.1/firmware_replicator_release_2_6_1_724_5.zip	https://firmware.makerbot.com/bwfw/firmware_replicator_release_2_6_1_724_5.zip
+md5:61c9da75ba927a3c3054254c5dd4bb18	64320238	firmware/2.6.3/firmware_replicator_release_2_6_3_736_5.zip	https://firmware.makerbot.com/bwfw/firmware_replicator_release_2_6_3_736_5.zip
