@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Tests for the plate picker. With PLACE_LIVE=1 they also slice on the Linux machine (see remote.py)."""
+
+import http.client
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "slice")]
+sys.dont_write_bytecode = True  # keep the checkout clean
+import place
+import remote
+from test_slice import box, move
+import slice as slicer
+
+SETTINGS = {"layer_height": "0.2", "infill": "10", "raft": "true", "supports": "false"}
+
+
+def stl(corners):
+    with tempfile.NamedTemporaryFile() as file:
+        slicer.write_stl(file.name, corners)
+        return Path(file.name).read_bytes()
+
+
+def fake_slice(model, x, y, settings):
+    if abs(x) > 100:
+        raise remote.SliceFailed("the print is off the plate")
+    commands = [move(-125, -99, 0.3, 0), move(x - 10, y, 0.3, 0), move(x + 10, y, 0.3, 1), move(x, y, 0.5, 1), move(x, y + 5, 0.5, 2)]
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("meta.json", json.dumps({"miracle_config": {"raftBaseWidth": 2.5, "doRaft": settings["raft"]}}))
+        archive.writestr("print.jsontoolpath", json.dumps(commands))
+    return out.getvalue(), {"print_bounds_mm": {"x": [x - 11.25, x + 11.25], "y": [y - 1.25, y + 5.2], "z": [0.3, 0.5]},
+                            "duration_s": 60, "filament_g": 1.0, "model_size_mm": [20, 20, 20]}
+
+
+class Picker(unittest.TestCase):
+    slice_with = staticmethod(fake_slice)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dir = Path(directory.name) / "prints"
+        self.start()
+
+    def start(self):
+        self.server = place.make_server(0, self.dir, self.slice_with)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def call(self, path, query=None, body=b"", status=200, headers=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port)
+        self.addCleanup(connection.close)
+        url = path + "?" + "&".join(f"{k}={v}" for k, v in (query or {}).items())
+        method = "GET" if path in ("/", "/api/state") else "POST"
+        connection.request(method, url, body, {"X-Place": "1"} if headers is None else headers)
+        response = connection.getresponse()
+        data = response.read()
+        self.assertEqual(response.status, status, data[:500])
+        return data if path == "/" else json.loads(data)
+
+
+class Local(Picker):
+    cube = stl(box((20, 20, 20), origin=(50, 0, 0)))
+
+    def add(self, **query):
+        return self.call("/api/slice", {**SETTINGS, "name": "cube.stl", "x": 30, "y": -40, **query}, self.cube)
+
+    def test_preview(self):
+        answer = self.call("/api/preview", SETTINGS, self.cube)
+        self.assertEqual(answer["contact"], {"width": 2.5, "lines": [[-10, 0, 10, 0]]})
+        points = place.array("f", place.base64.b64decode(answer["shadow"]))
+        self.assertEqual((len(points), min(points), max(points)), (72, -10, 10))
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_slice_and_history(self):
+        first, second = self.add(), self.add(raft="false")
+        self.assertEqual((first["file"], second["file"]), ("cube.makerbot", "cube-2.makerbot"))
+        self.assertEqual((first["contact"]["lines"], first["printed"]), ([[20, -40, 40, -40]], False))
+        self.assertEqual(second["contact"]["width"], 0.4)
+        self.call("/api/printed", {"id": first["id"], "value": "true"})
+        self.start()  # a new session
+        self.assertEqual([e["printed"] for e in self.call("/api/state")["prints"]], [True, False])
+        self.assertEqual([e["printed"] for e in self.call("/api/clear")["prints"]], [False, False])
+        self.assertEqual([e["id"] for e in self.call("/api/remove", {"id": first["id"]})["prints"]], [second["id"]])
+        self.assertTrue((self.dir / "cube.makerbot").exists())
+        self.assertIn("error", self.call("/api/printed", {"id": first["id"], "value": "true"}, status=422))
+
+    def test_refuses(self):
+        for query, body in (({"x": 120}, self.cube), ({"x": "nan"}, self.cube), ({"infill": "x"}, self.cube), ({}, b"")):
+            self.call("/api/slice", {**SETTINGS, "name": "a", **query}, body, status=422)
+        self.call("/api/preview", SETTINGS, b"not an stl", status=422)
+        self.assertEqual(self.call("/api/state")["prints"], [])
+
+    def test_file_name_stays_in_the_directory(self):
+        self.assertEqual(self.add(name="..%2F..%2Fa%3Bb.stl")["file"], "a_b.makerbot")
+        self.assertEqual(self.add(name="..")["file"], "model.makerbot")
+
+    def test_other_sites_are_refused(self):
+        self.call("/api/clear", status=403, headers={})
+        self.call("/api/state", status=403, headers={"Host": "evil.example"})
+        self.assertEqual(self.server.server_address[0], "127.0.0.1")
+
+    def test_damaged_list_is_not_overwritten(self):
+        (self.dir / "place.json").write_text("{")
+        with self.assertRaises(ValueError):
+            place.Store(self.dir)
+        self.assertEqual((self.dir / "place.json").read_text(), "{")
+
+
+@unittest.skipUnless(os.environ.get("PLACE_LIVE"), "set PLACE_LIVE=1 to slice on the Linux machine")
+class Live(Picker):
+    slice_with = staticmethod(remote.slice_stl)
+    bracket = stl(box((60, 15, 8)) + box((15, 40, 8), origin=(0, 14.9, 0)))
+
+    def test_prints_where_the_view_showed_it(self):
+        for raft in ("true", "false"):
+            query = {**SETTINGS, "raft": raft}
+            shown = self.call("/api/preview", query, self.bracket)
+            entry = self.call("/api/slice", {**query, "name": "bracket.stl", "x": 61, "y": -47}, self.bracket)
+            for axis, offset in (("x", 61), ("y", -47)):
+                for before, after in zip(shown["summary"]["print_bounds_mm"][axis], entry["bounds"][axis]):
+                    self.assertAlmostEqual(before + offset, after, delta=0.05)
+            self.assertEqual(len(shown["contact"]["lines"]), len(entry["contact"]["lines"]))
+            for before, after in zip(shown["contact"]["lines"], entry["contact"]["lines"]):
+                for value, offset, now in zip(before, (61, -47, 61, -47), after):
+                    self.assertAlmostEqual(value + offset, now, delta=0.05)
+
+    def test_refuses_off_plate(self):
+        answer = self.call("/api/slice", {**SETTINGS, "name": "b", "x": 94, "y": 0}, self.bracket, status=422)
+        self.assertRegex(answer["error"], "off the plate|leaves the build volume")
+
+    def test_unreachable(self):
+        with self.assertRaisesRegex(remote.SliceFailed, "Can't reach"):
+            remote.slice_stl(self.bracket, 0, 0, place.parse_settings(SETTINGS)[0], host="nobody@127.0.0.1")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Place a print</title>
+<style>
+  :root { color-scheme: light dark; --muted: light-dark(#5c6166, #a2a8ae); --line: light-dark(#d5d8db, #44494e);
+    --plate: light-dark(#fff, #1f2225); --grid: light-dark(#e6e8ea, #30353a); --model: light-dark(#1565c0, #64b0ff);
+    --used: light-dark(#c2571a, #f0914f); --error: light-dark(#b3261e, #ff8a80); }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0 auto; padding: 20px; max-width: 1200px; background: light-dark(#f6f7f8, #17191b); }
+  h1 { font-size: 20px; margin: 0 0 16px; } h2 { font-size: 16px; margin: 24px 0 8px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 28px; }
+  @media (max-width: 800px) { main { grid-template-columns: minmax(0, 1fr); } }
+  canvas { display: block; width: 100%; background: var(--plate); border: 1px solid var(--line); box-sizing: border-box; touch-action: none; }
+  canvas.movable { cursor: grab; } canvas.dragging { cursor: grabbing; }
+  canvas:focus-visible { outline: 2px solid var(--model); outline-offset: 2px; }
+  .edge { text-align: center; color: var(--muted); font-size: 13px; padding: 4px; }
+  .sides { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+  .side { color: var(--muted); font-size: 12px; text-align: center; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .row { display: flex; gap: 12px; margin: 10px 0; flex-wrap: wrap; }
+  .row label { flex: 1; } .row input[type=number] { width: 100%; box-sizing: border-box; font: inherit; padding: 4px 6px; }
+  .check { display: block; margin: 6px 0; }
+  button { font: inherit; padding: 5px 12px; } #slice { font-weight: 600; width: 100%; padding: 8px; margin-top: 6px; }
+  #status { min-height: 3em; margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; } #status.error { color: var(--error); }
+  .key { display: inline-block; width: 12px; height: 12px; margin: 0 4px 0 12px; vertical-align: -1px; }
+  .key:first-child { margin-left: 0; }
+  table { border-collapse: collapse; width: 100%; } th, td { text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); }
+  th { font-weight: 600; font-size: 13px; } td.file { overflow-wrap: anywhere; } td:last-child { text-align: right; padding-right: 0; }
+  .head { display: flex; justify-content: space-between; align-items: center; margin-top: 28px; } .head h2 { margin: 0; }
+</style>
+<h1>Place a print</h1>
+<main>
+  <section>
+    <div class="edge">Back (unconfirmed)</div>
+    <div class="sides"><span class="side">Left<br>(uncon-<br>firmed)</span>
+      <canvas id="plate" tabindex="0" role="application" aria-label="Build plate from above. Drag the print, or move it with the arrow keys."></canvas>
+      <span class="side">Right<br>(uncon-<br>firmed)</span></div>
+    <div class="edge">Front (unconfirmed)</div>
+    <p class="muted"><span class="key" style="background:var(--model)"></span>This print
+      <span class="key" style="background:var(--used)"></span>Already printed on
+      <br>The lines are the first layer, which touches the tape. The solid shape is the model. Squares are 10 mm.
+      <br>Which side is which has not been confirmed on the printer yet.</p>
+  </section>
+  <section>
+    <label>Model (STL)<br><input type="file" id="file" accept=".stl"></label>
+    <div class="row">
+      <label>X (mm)<input type="number" id="x" step="1" value="0" disabled></label>
+      <label>Y (mm)<input type="number" id="y" step="1" value="0" disabled></label>
+    </div>
+    <div class="row">
+      <label>Layer height (mm)<input type="number" id="layer_height" min="0.1" max="0.3" step="0.05" value="0.2"></label>
+      <label>Infill (%)<input type="number" id="infill" min="0" max="100" step="5" value="10"></label>
+    </div>
+    <label class="check"><input type="checkbox" id="raft" checked> Raft</label>
+    <label class="check"><input type="checkbox" id="supports"> Supports</label>
+    <button id="slice" disabled>Slice here</button>
+    <p id="status" role="status">Choose a model to see its outline.</p>
+  </section>
+</main>
+<div class="head"><h2>Sliced files</h2><button id="clear">Tape replaced: clear printed areas</button></div>
+<p class="muted" id="directory"></p>
+<table><thead><tr><th>Printed</th><th>File</th><th>Position</th><th>Sliced</th><th></th></tr></thead><tbody id="prints"></tbody></table>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const canvas = $("plate"), context = canvas.getContext("2d");
+let plate = [252, 199], prints = [], model = null, position = [0, 0], turn = 0, busy = false, hovered = null;
+
+async function call(path, query = {}, body) {
+  const response = await fetch(path + "?" + new URLSearchParams(query), path === "/api/state" ? {} :
+    { method: "POST", headers: { "X-Place": "1" }, body });
+  const answer = await response.json();
+  if (!response.ok) throw new Error(answer.error);
+  return answer;
+}
+function say(text, error = false) { $("status").textContent = text; $("status").classList.toggle("error", error); }
+function settings() {
+  return { layer_height: $("layer_height").value, infill: $("infill").value, raft: $("raft").checked, supports: $("supports").checked };
+}
+function minutes(seconds) {
+  const total = Math.round(seconds / 60);
+  return total < 60 ? `${total} min` : `${Math.floor(total / 60)} h ${total % 60} min`;
+}
+
+// Positions that keep every printed line, raft and supports included, on the plate.
+function limits(axis) {
+  const [low, high] = model.bounds[axis];
+  return [Math.ceil((-plate[axis] / 2 - low) * 100) / 100, Math.floor((plate[axis] / 2 - high) * 100) / 100];
+}
+function offPlate(at) {
+  for (const axis of [0, 1]) {
+    const [low, high] = limits(axis);
+    if (!(at[axis] >= low && at[axis] <= high)) return `Off the plate: ${"XY"[axis]} can be ${low} to ${high} mm for this print.`;
+  }
+  return "";
+}
+function moveTo(at) {
+  position = at.map((value, axis) => {
+    const [low, high] = limits(axis);
+    return Math.round(Math.min(high, Math.max(low, value)) * 100) / 100;
+  });
+  $("x").value = position[0]; $("y").value = position[1];
+  refresh();
+}
+function refresh() {
+  const problem = model ? offPlate(position) : "";
+  $("slice").disabled = !model || busy || !!problem;
+  $("x").disabled = $("y").disabled = !model;
+  canvas.classList.toggle("movable", !!model);
+  if (problem) say(problem, true); else if (model && !busy) say(model.about);
+  draw();
+}
+
+// Draws shapes opaque on their own layer first, so overlapping lines don't get darker.
+function sheetOf(color, paint) {
+  const sheet = new OffscreenCanvas(canvas.width, canvas.height), c = sheet.getContext("2d");
+  c.setTransform(scale(), 0, 0, -scale(), canvas.width / 2, canvas.height / 2);  // mm, Y up
+  c.fillStyle = c.strokeStyle = color; c.lineCap = "round";
+  paint(c);
+  return sheet;
+}
+function stamp(sheet, alpha, at = [0, 0]) {
+  context.globalAlpha = alpha;
+  context.drawImage(sheet, at[0] * scale(), -at[1] * scale());
+  context.globalAlpha = 1;
+}
+function layer(color, alpha, paint) { stamp(sheetOf(color, paint), alpha); }
+const scale = () => canvas.width / plate[0];
+function strokeLines(c, contact) {
+  c.lineWidth = contact.width;
+  c.beginPath();
+  for (const [x1, y1, x2, y2] of contact.lines) { c.moveTo(x1, y1); c.lineTo(x2, y2); }
+  c.stroke();
+}
+function shadowPath(encoded) {
+  const p = new Float32Array(Uint8Array.from(atob(encoded), char => char.charCodeAt(0)).buffer), path = new Path2D();
+  for (let i = 0; i < p.length; i += 6) {
+    // Same winding for every triangle, so overlaps don't cancel out.
+    const flip = (p[i + 2] - p[i]) * (p[i + 5] - p[i + 1]) < (p[i + 4] - p[i]) * (p[i + 3] - p[i + 1]);
+    const [b, c] = flip ? [4, 2] : [2, 4];
+    path.moveTo(p[i], p[i + 1]); path.lineTo(p[i + b], p[i + b + 1]); path.lineTo(p[i + c], p[i + c + 1]); path.closePath();
+  }
+  return path;
+}
+let queued = false;
+function draw() {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(() => { queued = false; paintPlate(); });
+}
+function paintPlate() {
+  const color = name => { probe.style.color = `var(--${name})`; return getComputedStyle(probe).color; };
+  canvas.width = Math.round(canvas.clientWidth * devicePixelRatio);
+  canvas.height = Math.round(canvas.width * plate[1] / plate[0]);
+  layer(color("grid"), 1, c => {
+    c.lineWidth = 0.25;
+    c.beginPath();
+    for (let x = -120; x <= 120; x += 10) { c.moveTo(x, -plate[1]); c.lineTo(x, plate[1]); }
+    for (let y = -90; y <= 90; y += 10) { c.moveTo(-plate[0], y); c.lineTo(plate[0], y); }
+    c.stroke();
+    c.lineWidth = 0.7;
+    c.beginPath(); c.moveTo(0, -plate[1]); c.lineTo(0, plate[1]); c.moveTo(-plate[0], 0); c.lineTo(plate[0], 0); c.stroke();
+  });
+  const used = prints.filter(entry => entry.printed && entry.id !== hovered);
+  if (used.length) layer(color("used"), 0.5, c => used.forEach(entry => strokeLines(c, entry.contact)));
+  const shown = prints.find(entry => entry.id === hovered);
+  if (shown) layer(color("used"), 0.85, c => strokeLines(c, shown.contact));
+  if (model) {
+    // Drawn once at the centre, then only moved: a large model has too many triangles to redraw while dragging.
+    const key = canvas.width + color("model");
+    if (model.key !== key) {
+      model.key = key;
+      model.sheets = [sheetOf(color("model"), c => strokeLines(c, model.contact)), sheetOf(color("model"), c => c.fill(model.shadow))];
+    }
+    stamp(model.sheets[0], 0.45, position);
+    stamp(model.sheets[1], 0.6, position);
+  }
+}
+const probe = document.body.appendChild(document.createElement("span"));
+probe.hidden = true;
+
+async function preview(recentre) {
+  const file = $("file").files[0];
+  if (!file) return;
+  if (!["layer_height", "infill"].every(id => $(id).reportValidity())) return;
+  const mine = ++turn;
+  busy = true;
+  if (recentre) model = null;
+  refresh();
+  say("Slicing once to find the outline…");
+  try {
+    const answer = await call("/api/preview", settings(), file);
+    if (mine !== turn) return;
+    const { summary } = answer, size = summary.model_size_mm;
+    model = { file, contact: answer.contact, shadow: shadowPath(answer.shadow),
+      bounds: [summary.print_bounds_mm.x, summary.print_bounds_mm.y],
+      about: `Model ${size.join(" x ")} mm. About ${minutes(summary.duration_s)}, ${summary.filament_g} g.` };
+    busy = false;
+    moveTo(recentre ? [0, 0] : position);
+  } catch (error) {
+    if (mine !== turn) return;
+    busy = false; model = null;
+    refresh();
+    say(error.message, true);
+  }
+}
+$("file").onchange = () => preview(true);
+for (const id of ["layer_height", "infill", "raft", "supports"]) $(id).onchange = () => preview(false);
+for (const id of ["x", "y"]) $(id).oninput = () => {
+  position = [$("x").valueAsNumber, $("y").valueAsNumber];
+  refresh();
+};
+
+$("slice").onclick = async () => {
+  const mine = ++turn, at = position;
+  busy = true;
+  refresh();
+  say("Slicing…");
+  let text, failed = false;
+  try {
+    const entry = await call("/api/slice", { ...settings(), name: model.file.name, x: at[0], y: at[1] }, model.file);
+    prints.push(entry);
+    list();
+    text = `Saved ${entry.file} at X ${at[0]}, Y ${at[1]}. Tick it below once it has been printed.`;
+  } catch (error) { text = error.message; failed = true; }
+  if (mine !== turn) return draw();
+  busy = false;
+  refresh();
+  say(text, failed);
+};
+
+// Dragging stops at the plate's edge.
+let grab = null;
+const pointer = event => {
+  const box = canvas.getBoundingClientRect(), size = plate[0] / box.width;
+  return [(event.clientX - box.left - box.width / 2) * size, -(event.clientY - box.top - box.height / 2) * size];
+};
+canvas.onpointerdown = event => {
+  if (!model || event.button) return;
+  const at = pointer(event);
+  if ([0, 1].some(axis => at[axis] < position[axis] + model.bounds[axis][0] - 5 || at[axis] > position[axis] + model.bounds[axis][1] + 5)) return;
+  grab = [at[0] - position[0], at[1] - position[1]];
+  canvas.setPointerCapture(event.pointerId);
+  canvas.classList.add("dragging");
+};
+canvas.onpointermove = event => {
+  if (!grab || !model) return;
+  const at = pointer(event);
+  moveTo([Math.round(at[0] - grab[0]), Math.round(at[1] - grab[1])]);
+};
+canvas.onpointerup = canvas.onpointercancel = () => { grab = null; canvas.classList.remove("dragging"); };
+canvas.onkeydown = event => {
+  const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[event.key];
+  if (!step || !model) return;
+  event.preventDefault();
+  const size = event.shiftKey ? 10 : 1;
+  moveTo([position[0] + step[0] * size, position[1] + step[1] * size]);
+};
+
+function list() {
+  $("prints").replaceChildren(...prints.toReversed().map(entry => {
+    const row = document.createElement("tr"), cell = (...content) => {
+      const td = row.appendChild(document.createElement("td"));
+      td.append(...content);
+      return td;
+    };
+    const tick = Object.assign(document.createElement("input"), { type: "checkbox", checked: entry.printed });
+    tick.setAttribute("aria-label", `${entry.file} has been printed`);
+    tick.onchange = () => change("/api/printed", { id: entry.id, value: tick.checked });
+    cell(tick);
+    cell(entry.file).className = "file";
+    cell(`X ${entry.position[0]}, Y ${entry.position[1]}`);
+    cell(new Date(entry.sliced * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }));
+    const remove = Object.assign(document.createElement("button"), { textContent: "Remove from list" });
+    remove.onclick = () => {
+      if (!entry.printed || confirm(`${entry.file} is marked as printed. Removing it also hides the area it used. The file is kept.`))
+        change("/api/remove", { id: entry.id });
+    };
+    cell(remove);
+    row.onmouseenter = () => { hovered = entry.id; draw(); };
+    row.onmouseleave = () => { hovered = null; draw(); };
+    return row;
+  }));
+  $("clear").disabled = !prints.some(entry => entry.printed);
+}
+function show(state) {
+  ({ plate, prints } = state);
+  hovered = null;
+  $("directory").textContent = `Kept in ${state.directory}. Point at a file to see where it prints.`;
+  list();
+  draw();
+}
+async function change(path, query) {
+  try { show(await call(path, query)); }
+  catch (error) { say(error.message, true); list(); }
+}
+$("clear").onclick = () => {
+  if (confirm("Clear all printed areas? The files stay in the list, unticked.")) change("/api/clear");
+};
+new ResizeObserver(draw).observe(canvas);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+change("/api/state");
+</script>
+</html>
