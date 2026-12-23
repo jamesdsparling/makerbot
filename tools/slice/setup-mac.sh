@@ -39,23 +39,53 @@ image=$repo/vendor/$file
 [ -f "$image" ] || { echo "setup-mac.sh: $image is missing: run tools/fetch-vendor.sh first" >&2; exit 1; }
 [ "$hash" = "md5:$(md5 -q "$image")" ] || { echo "setup-mac.sh: wrong hash: $image" >&2; exit 1; }
 
-mkdir -p "$dir"
-new=$(mktemp -d "$dir/root.XXXXXX")
-mount=$(mktemp -d "${TMPDIR:-/tmp}/makerbot-image.XXXXXX")
+# Both names are known before the folders exist, so that cleanup can always remove them.
+new=$dir/root.$$.$RANDOM
+work=${TMPDIR:-/tmp}/makerbot-image.$$.$RANDOM
+attaching=''
 cleanup() {
-  # rmdir, not rm -r: if the image can't be ejected, nothing in it is touched.
-  if [ -f "$mount/$pkg" ]; then hdiutil detach -quiet "$mount" || hdiutil detach -quiet -force "$mount" || true; fi
-  rmdir "$mount" || true
+  trap '' INT TERM HUP
+  if [ -n "$attaching" ]; then wait || true; fi
+  if [ -f "$work/image/$pkg" ]; then hdiutil detach -quiet "$work/image" || hdiutil detach -quiet -force "$work/image" || true; fi
+  rm -f "$work/Payload"
+  if [ -n "$attaching" ]; then
+    # macOS may still mount the image here. Without the folder it could not be ejected any more, only by a restart.
+    echo "setup-mac.sh: interrupted while mounting the disk image, so this folder was kept: $work/image" >&2
+    echo "If 'mount' lists it, eject it with: hdiutil detach '$work/image'" >&2
+    echo "After that the folder can be deleted: rmdir '$work/image' '$work'" >&2
+  elif [ -d "$work" ]; then
+    # rmdir, not rm -r: if the image can't be ejected, nothing in it is touched.
+    rmdir "$work/image" "$work" || true
+  fi
   rm -rf "${new:?}"
 }
+
+mkdir -p "$dir"
 trap cleanup EXIT
-hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$mount" "$image" </dev/null || true
-[ -f "$mount/$pkg" ] || { echo "setup-mac.sh: can't mount $image; if it is open in Finder, eject it first" >&2; exit 1; }
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+mkdir -m 700 "$new" "$work" "$work/image"
+# In a process group of its own (set -m), so that Ctrl-C does not stop hdiutil halfway. An interrupted setup waits for it in cleanup.
+attaching=1
+set -m
+hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$work/image" "$image" </dev/null &
+set +m
+status=0
+wait $! || status=$?
+if [ "$status" -le 128 ]; then attaching=''; fi  # above 128: a signal stopped hdiutil
+if [ ! -f "$work/image/$pkg" ]; then
+  echo "setup-mac.sh: can't mount $image" >&2
+  echo "If it is mounted already, find its /dev/disk name with 'hdiutil info' and eject it with 'hdiutil detach /dev/diskN'." >&2
+  exit 1
+fi
 
 excludes=()
 for name in "${skip[@]}"; do excludes+=(--exclude "$top/lib/python3.4/$name"); done
-tar -xOf "$mount/$pkg" Core.pkg/Payload | tar -xf - -C "$new" --strip-components 3 "${excludes[@]}" "${files[@]/#/$top/}"
+# Through a file and not a pipe: an interrupted pipe has left bash waiting forever.
+tar -xOf "$work/image/$pkg" Core.pkg/Payload >"$work/Payload"
+tar -xf "$work/Payload" -C "$new" --strip-components 3 "${excludes[@]}" "${files[@]/#/$top/}"
 
+trap '' INT TERM HUP  # finish the exchange below
 echo "$stamp" >"$new/.packages"
 chmod 755 "$new"
 if [ -e "$dir/root" ]; then rm -rf "${dir:?}/root"; fi

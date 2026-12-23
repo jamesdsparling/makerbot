@@ -2,7 +2,8 @@
 
 `tools/slice/slice.py` runs MakerBot's own slicer on an Apple silicon Mac, without the Linux machine. It uses the slicer from MakerBot
 Desktop 3.10.1 for macOS, an Intel program that macOS runs through Rosetta 2. Options, checks and output are those in `slicer.md`.
-It never contacts the printer.
+It never contacts the printer. Unlike on Linux, the slicer runs without a sandbox: it can reach the network and the files of the user who
+starts it.
 
 ## Setup
 
@@ -13,6 +14,13 @@ It needs Rosetta 2. `setup-mac.sh` checks the disk image against `vendor.tsv`, m
 `~/.local/share/makerbot-slicer/root` (39 MB). It does not run MakerBot's installer and needs no root. Running it again changes nothing.
 If `root` exists and was not made by the script, it stops. To remove everything, delete `~/.local/share/makerbot-slicer`.
 Set `MAKERBOT_SLICER_DIR` to use another directory.
+
+The setup can be interrupted with Ctrl-C and run again. If that happens while the disk image is being mounted, the script keeps the mount
+folder and prints how to eject the image: without that folder macOS cannot eject it, and probably only a restart helps. Two cases are left:
+
+- Killed with `kill -9`, the script can't clean up. Look for `makerbot-image` in the output of `mount` and eject it with `hdiutil detach <folder>`.
+- macOS might still mount the image after the script has ended. This was seen with an earlier version; the present one waits for the mount to
+  finish first, but only a few interrupts were tested. The printed commands cover this case as well.
 
 Only the files the slicer uses are unpacked, of 407 MB in the package: its three programs, the libraries they link to (from `otool -L`),
 its Python code, and Python 3.4 without its tests and unused packages. The 8 test slices below have the same toolpaths with these files
