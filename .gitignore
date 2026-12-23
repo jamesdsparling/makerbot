@@ -3,3 +3,6 @@
 /.team/
 /.review/
 /linked/
+/vendor
+/reference/repos
+.DS_Store
