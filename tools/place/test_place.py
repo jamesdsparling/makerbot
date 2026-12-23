@@ -5,12 +5,17 @@ import http.client
 import io
 import json
 import os
+import re
+import resource
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "slice")]
@@ -20,6 +25,8 @@ import remote
 from test_slice import box, move
 import slice as slicer
 
+CHROME = next(filter(None, map(shutil.which, (
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium"))), None)
 SETTINGS = {"layer_height": "0.2", "infill": "10", "raft": "true", "supports": "false"}
 
 
@@ -117,6 +124,94 @@ class Local(Picker):
         with self.assertRaises(ValueError):
             place.Store(self.dir)
         self.assertEqual((self.dir / "place.json").read_text(), "{")
+
+
+    def test_failed_write_leaves_no_file(self):
+        first = self.add()
+        limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (100, limits[1]))  # a real write error after 100 bytes
+        try:
+            with mock.patch.object(place.Handler, "log_error"):
+                self.call("/api/slice", {**SETTINGS, "name": "cube.stl"}, self.cube, status=500)
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["cube.makerbot", "place.json"])
+        for broken in (mock.patch.object(place.os, "replace", side_effect=OSError("disk full")),
+                       mock.patch.object(place.Store, "save", side_effect=OSError("disk full"))):
+            with broken, mock.patch.object(place.Handler, "log_error"):
+                self.assertIn("disk full", self.call("/api/slice", {**SETTINGS, "name": "cube.stl"}, self.cube, status=500)["error"])
+            self.assertEqual(sorted(os.listdir(self.dir)), ["cube.makerbot", "place.json"])
+        self.assertEqual(self.call("/api/state")["prints"], [first])
+
+
+@unittest.skipUnless(CHROME, "needs Chrome")
+class Page(Picker):
+    """Runs the real page in headless Chrome, with a script added that uses it and leaves its result in the document."""
+
+    def run_page(self, script):
+        page = (HERE / "page.html").read_text() + """<script type="module">
+          const set = (id, value) => {
+            const field = $(id);
+            if (field.type === "checkbox") field.checked = value; else field.value = value;
+            field.dispatchEvent(new Event("change"));
+          };
+          const idle = async () => { do await new Promise(done => setTimeout(done, 50)); while (busy); };
+          const choose = async () => {
+            const files = new DataTransfer();
+            files.items.add(new File([await (await fetch("/cube.stl")).arrayBuffer()], "cube.stl"));
+            $("file").files = files.files;
+            $("file").dispatchEvent(new Event("change"));
+          };
+          let result;
+          try { result = await (async () => { %s })(); } catch (error) { result = String(error); }
+          document.body.innerHTML = "<pre id=result>" + btoa(JSON.stringify(result)) + "</pre>";
+        </script>""" % script
+        cube = stl(box((20, 20, 20)))
+
+        class Handler(place.Handler):
+            def do_GET(self):
+                self.answer({"/": lambda: page.encode(), "/cube.stl": lambda: cube, "/api/state": self.state})
+
+        self.server.RequestHandlerClass = Handler
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+            result = subprocess.run([CHROME, "--headless=new", f"--user-data-dir={profile}", "--no-first-run", "--disable-gpu",
+                                     "--virtual-time-budget=20000", "--dump-dom", f"http://127.0.0.1:{self.port}/"],
+                                    capture_output=True, text=True, timeout=60)
+        found = re.search(r'<pre id="result">([^<]*)</pre>', result.stdout)
+        self.assertTrue(found, result.stdout[-500:] + result.stderr[-500:])
+        return json.loads(place.base64.b64decode(found[1]))
+
+    def test_slices_what_it_shows_after_an_invalid_setting(self):
+        result = self.run_page("""
+          const seen = [];
+          const look = () => seen.push([model && model.contact.width, !$("slice").disabled, $("fallback").hidden]);
+          $("raft").checked = false;
+          await choose(); await idle(); look();
+          set("layer_height", "0.12"); await idle(); look();
+          set("layer_height", "0.5"); set("raft", true); await idle(); look();
+          set("layer_height", "0.2"); await idle(); look();
+          $("slice").click(); await idle();
+          return seen;""")
+        self.assertEqual(result, [[0.4, True, False], [0.4, True, False], [None, False, True], [2.5, True, False]])
+        self.assertEqual([e["contact"]["width"] for e in self.server.store.prints], [2.5])
+
+    def test_invalid_setting_drops_a_running_preview(self):
+        result = self.run_page("""
+          const real = window.call;
+          let release;
+          window.call = async (...job) => { const answer = await real(...job); await new Promise(go => { release = go; }); return answer; };
+          await choose();
+          while (!release) await new Promise(done => setTimeout(done, 20));
+          set("infill", "500");
+          release();
+          await new Promise(done => setTimeout(done, 100));
+          return [model, $("slice").disabled, $("status").className];""")
+        self.assertEqual(result, [None, True, "error"])
+
+    def test_slices_with_the_settings_of_the_outline(self):
+        # A field changed without the page noticing must not reach the slicer.
+        self.run_page("""await choose(); await idle(); $("raft").checked = false; $("slice").click(); await idle(); return true;""")
+        self.assertEqual([e["contact"]["width"] for e in self.server.store.prints], [2.5])
 
 
 @unittest.skipUnless(os.environ.get("PLACE_LIVE"), "set PLACE_LIVE=1 to slice on the Linux machine")

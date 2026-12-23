@@ -94,19 +94,33 @@ class Store:
     def add(self, name, makerbot, entry):
         """Write the file under a name that is not taken yet, and list it."""
         stem = re.sub(r"[^\w .-]+", "_", Path(name).stem).strip(" .")[:80] or "model"
+        key = uuid.uuid4().hex
+        part, path = self.directory / f".{key}.part", None
         with self.lock:
-            number = 1
-            while True:
-                path = self.directory / f"{stem}{'' if number == 1 else f'-{number}'}.makerbot"
-                try:
-                    with open(path, "xb") as out:
-                        out.write(makerbot)
-                    break
-                except FileExistsError:
-                    number += 1
-            entry = {"id": uuid.uuid4().hex, "file": path.name, "sliced": time.time(), "printed": False, **entry}
-            self.save(self.prints + [entry])
+            try:
+                # Only a complete file gets a printable name.
+                part.write_bytes(makerbot)
+                path = self.claim(stem)
+                os.replace(part, path)
+                entry = {"id": key, "file": path.name, "sliced": time.time(), "printed": False, **entry}
+                self.save(self.prints + [entry])
+            except BaseException:
+                part.unlink(missing_ok=True)
+                if path:
+                    path.unlink(missing_ok=True)
+                raise
         return entry
+
+    def claim(self, stem):
+        """Create an empty file under the first name that is not taken."""
+        number = 1
+        while True:
+            path = self.directory / f"{stem}{'' if number == 1 else f'-{number}'}.makerbot"
+            try:
+                path.touch(exist_ok=False)
+                return path
+            except FileExistsError:
+                number += 1
 
     def set_printed(self, wanted, printed):
         with self.lock:

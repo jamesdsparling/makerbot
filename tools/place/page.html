@@ -50,8 +50,8 @@
       <label>Y (mm)<input type="number" id="y" step="1" value="0" disabled></label>
     </div>
     <div class="row">
-      <label>Layer height (mm)<input type="number" id="layer_height" min="0.1" max="0.3" step="0.05" value="0.2"></label>
-      <label>Infill (%)<input type="number" id="infill" min="0" max="100" step="5" value="10"></label>
+      <label>Layer height (mm)<input type="number" id="layer_height" required min="0.1" max="0.3" step="0.01" value="0.2"></label>
+      <label>Infill (%)<input type="number" id="infill" required min="0" max="100" step="1" value="10"></label>
     </div>
     <label class="check"><input type="checkbox" id="raft" checked> Raft</label>
     <label class="check"><input type="checkbox" id="supports"> Supports</label>
@@ -85,6 +85,10 @@ function say(text, error = false) { $("status").textContent = text; $("status").
 function settings() {
   return { layer_height: $("layer_height").value, infill: $("infill").value, raft: $("raft").checked, supports: $("supports").checked };
 }
+function invalid() {
+  const field = ["layer_height", "infill"].map($).find(input => !input.checkValidity());
+  return field ? `${field.parentElement.textContent.trim()}: ${field.validationMessage}` : "";
+}
 function minutes(seconds) {
   const total = Math.round(seconds / 60);
   return total < 60 ? `${total} min` : `${Math.floor(total / 60)} h ${total % 60} min`;
@@ -105,7 +109,7 @@ function offPlate(at) {
 // The same slice as a shell command. File names are quoted: they can contain anything.
 function command() {
   const file = $("file").files[0], { layer_height, infill, raft, supports } = settings();
-  if (!file || !position.every(Number.isFinite) || !layer_height || !infill) return "";
+  if (!file || !position.every(Number.isFinite) || invalid()) return "";
   const quote = name => `'./${name.replaceAll("'", `'\\''`)}'`;
   return ["~/makerbot-slicer/tool/slice.py", quote(file.name), quote(file.name.replace(/\.stl$/i, "") + ".makerbot"),
     "-x", position[0], "-y", position[1], "--layer-height", layer_height, "--infill", infill,
@@ -208,17 +212,18 @@ probe.hidden = true;
 async function preview(recentre) {
   const file = $("file").files[0];
   if (!file) return;
-  if (!["layer_height", "infill"].every(id => $(id).reportValidity())) return;
-  const mine = ++turn;
-  busy = true;
-  if (recentre) { model = null; position = [0, 0]; $("x").value = $("y").value = 0; }
+  const mine = ++turn, wanted = settings(), problem = invalid();  // a new turn drops the answer of a preview still running
+  busy = !problem;
+  if (recentre || problem) model = null;
+  if (recentre) { position = [0, 0]; $("x").value = $("y").value = 0; }
   refresh();
+  if (problem) return say(problem, true);
   say("Slicing once to find the outline…");
   try {
-    const answer = await call("/api/preview", settings(), file);
+    const answer = await call("/api/preview", wanted, file);
     if (mine !== turn) return;
     const { summary } = answer, size = summary.model_size_mm;
-    model = { file, contact: answer.contact, shadow: shadowPath(answer.shadow),
+    model = { file, settings: wanted, contact: answer.contact, shadow: shadowPath(answer.shadow),
       bounds: [summary.print_bounds_mm.x, summary.print_bounds_mm.y],
       about: `Model ${size.join(" x ")} mm. About ${minutes(summary.duration_s)}, ${summary.filament_g} g.` };
     busy = false;
@@ -243,9 +248,10 @@ $("slice").onclick = async () => {
   busy = true;
   refresh();
   say("Slicing…");
+  // The settings the outline was made with, so the print is the one shown.
   let text, failed = false;
   try {
-    const entry = await call("/api/slice", { ...settings(), name: model.file.name, x: at[0], y: at[1] }, model.file);
+    const entry = await call("/api/slice", { ...model.settings, name: model.file.name, x: at[0], y: at[1] }, model.file);
     prints.push(entry);
     list();
     text = `Saved ${entry.file} at X ${at[0]}, Y ${at[1]}. Tick it below once it has been printed.`;
