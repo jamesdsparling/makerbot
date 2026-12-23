@@ -32,6 +32,8 @@ VARIABLE = {
     "floorThickness": float, "roofThickness": float, "maxSparseFillThickness": float, "raftModelSpacing": float,
     "raftSurfaceLayers": int, "sparseInfillPattern": str, "supportLayerHeight": float,
 }
+# Speeds of the fill and the inner outlines, in mm/s: the slicer's default and slice.py --slow-fill. Both always have the same one.
+FILL_SPEEDS = (90, 30)
 # SHA-256 of all other settings, see settings_hash(). They are the same in every file from slice.py.
 SETTINGS = "ed91b0e57d386866223ef188a632445de1a935545d710c49a15512f23fb330b0"
 
@@ -100,10 +102,12 @@ def read_json(data, name):
 
 
 def settings_hash(meta):
-    """Hash machine_config and miracle_config without the settings that vary."""
+    """Hash machine_config and miracle_config without the settings that vary. check_meta() checks those."""
     miracle = {key: value for key, value in meta["miracle_config"].items() if key not in VARIABLE}
     # One varying value is repeated in here.
     miracle["extruderProfiles"] = [{**profile, "maxSparseFillThickness": 0} for profile in miracle["extruderProfiles"]]
+    profiles = miracle["extrusionProfiles"]
+    miracle["extrusionProfiles"] = {**profiles, **{name: {**profiles[name], "feedrate": FILL_SPEEDS[0]} for name in ("infill", "insets")}}
     return hashlib.sha256(json.dumps([meta["machine_config"], miracle], sort_keys=True).encode()).hexdigest()
 
 
@@ -136,6 +140,8 @@ def check_meta(meta, temperature):
         expect(number(value, 0, 100) if kind in (int, float) else type(value) is kind and len(str(value)) < 40,
                f"miracle_config has {key} {value!r}")
     expect(all(number(profile["maxSparseFillThickness"], 0, 100) for profile in miracle["extruderProfiles"]), "bad extruderProfiles")
+    speeds = [miracle["extrusionProfiles"][name]["feedrate"] for name in ("infill", "insets")]
+    expect(any(same(speeds, [speed, speed]) for speed in FILL_SPEEDS), f"fill and inner outlines have speeds {speeds!r:.60}")
     expect(settings_hash(meta) == SETTINGS, "machine_config or miracle_config differs from the files slice.py makes")
 
 

@@ -174,6 +174,29 @@ class Slicing(unittest.TestCase):
         self.assertTrue(supported["supports"])
         self.assertGreater(supported["filament_g"], plain["filament_g"])
 
+    def fastest_line(self, *options):
+        """Return the summary, and the highest speed of the fill and outlines above the raft and the first layer on it."""
+        summary = self.slice("cube.stl", *options)
+        with zipfile.ZipFile(self.dir / "out.makerbot") as archive:
+            commands = [entry["command"] for entry in json.loads(archive.read("print.jsontoolpath"))]
+        fastest, last = 0, None
+        for command in commands:
+            if command["function"] != "move":
+                continue
+            now = command["parameters"]
+            if last and now["a"] > last["a"] and now["z"] > 3 and {"Infill", "Inset"} & set(command["tags"]):
+                fastest = max(fastest, now["feedrate"])
+            last = now
+        return summary, fastest
+
+    def test_slow_fill(self):
+        plain, fastest = self.fastest_line()
+        self.assertEqual((plain["fill_speed_mm_s"], fastest), (90, 90))
+        slow, fastest = self.fastest_line("--slow-fill")
+        self.assertEqual((slow["fill_speed_mm_s"], fastest), (30, 30))
+        self.assertGreater(slow["duration_s"], plain["duration_s"])
+        self.assertEqual(slow["filament_mm"], plain["filament_mm"])
+
     def support_length(self, model, *options):
         """Return the mm of support lines printed, without a raft."""
         self.slice(model, "--no-raft", *options)

@@ -24,6 +24,7 @@ PLA_TEMPERATURE = 215
 PLATE = (252.0, 199.0, 148.0)  # build volume in mm; X0 Y0 is the centre of the plate
 LINE_WIDTH = 0.4  # nozzle diameter
 SUPPORT_ANGLE = 68.0  # MakerBot's default for PLA, degrees from vertical
+SLOW_FILL = 30  # mm/s for the fill and the inner outlines with --slow-fill; MakerBot's default is 90
 EPSILON = 0.001
 UNAVAILABLE = 3  # exit code: the slicer is missing or can't start
 
@@ -218,6 +219,7 @@ def check_result(path):
         "infill_percent": round(settings["infill"] * 100, 3),
         "supports": settings["support"],
         "raft": settings["raft"],
+        "fill_speed_mm_s": profile["extrusionProfiles"]["infill"]["feedrate"],
         "layers": layers,
         "duration_s": meta["duration_s"],
         "filament_mm": round(meta["extrusion_distance_mm"], 1),
@@ -252,6 +254,8 @@ def parse_args(argv):
     parser.add_argument("--support-bridges", action="store_true",
                         help="with --supports: also support spans held up at both ends (default: none)")
     parser.add_argument("--no-raft", dest="raft", action="store_false", help="print without a raft (default: raft)")
+    parser.add_argument("--slow-fill", action="store_true",
+                        help=f"print the fill and the inner outlines at {SLOW_FILL} mm/s instead of 90 (default: off)")
     parser.add_argument("--slicer-dir", type=Path, metavar="DIR", default=slicer_dir(),
                         help="directory made by setup.sh or setup-mac.sh (default $MAKERBOT_SLICER_DIR or %(default)s)")
     args = parser.parse_args(argv)
@@ -281,6 +285,8 @@ def slice_model(args):
         "doSupportUnderBridges": args.support_bridges,
         "doRaft": args.raft,
     }
+    if args.slow_fill:
+        overrides.update({f"extrusionProfiles.{name}.feedrate": SLOW_FILL for name in ("infill", "insets")})
     with tempfile.TemporaryDirectory(prefix="makerbot-slice-") as name:
         work = Path(name)
         write_stl(work / "model.stl", corners)

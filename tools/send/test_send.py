@@ -33,7 +33,9 @@ UPLOAD = READ_ONLY | {"put_init", "put_raw", "put_term"}
 MIRACLE = {"doRaft": False, "raftBaseWidth": 2.5, "raftBaseThickness": 0.3, "doSupport": False, "doSupportUnderBridges": False,
            "infillDensity": 0.1, "layerHeight": 0.2, "supportAngle": 68.0, "floorThickness": 0.8, "roofThickness": 0.8,
            "maxSparseFillThickness": 0.4, "raftModelSpacing": 0.29, "raftSurfaceLayers": 2, "sparseInfillPattern": "linear",
-           "supportLayerHeight": 0.2, "extruderTemp0": 215, "extruderProfiles": [{"feedDiameter": 1.77, "maxSparseFillThickness": 0.4}]}
+           "supportLayerHeight": 0.2, "extruderTemp0": 215, "extruderProfiles": [{"feedDiameter": 1.77, "maxSparseFillThickness": 0.4}],
+           "extrusionProfiles": {"infill": {"feedrate": 90, "fanSpeed": 0.5}, "insets": {"feedrate": 90, "fanSpeed": 0.5},
+                                 "outlines": {"feedrate": 20, "fanSpeed": 0.5}}}
 META = {"bot_type": "replicator_5", "tool_type": "mk12", "material": "PLA", "version": "1.0.0", "grue_version": "3.9.4", "thing_id": None,
         "extruder_temperature": 215, "toolhead_0_temperature": 215, "chamber_temperature": 0, "max_extrusion_flow_b_gps": 0.0,
         "duration_s": 460.5, "extrusion_distance_a_mm": 1.0, "extrusion_distance_mm": 1.0, "extrusion_mass_a_grams": 1.0,
@@ -324,6 +326,24 @@ class FileCheck(unittest.TestCase):
                 self.refused(makerbot_file(changed(META, path, new)))
         for key in META:
             self.refused(makerbot_file({name: value for name, value in META.items() if name != key}), "missing or unexpected keys")
+
+    def test_fill_speeds(self):
+        def file(infill, insets, outlines=20):
+            meta = META
+            for name, speed in (("infill", infill), ("insets", insets), ("outlines", outlines)):
+                meta = changed(meta, ["miracle_config", "extrusionProfiles", name, "feedrate"], speed)
+            return makerbot_file(meta)
+        self.assertEqual(file_check.FILL_SPEEDS, (90, file_check.load_slice_checks().SLOW_FILL))
+        for speed in (90, 30):
+            self.assertEqual(file_check.check_file(file(speed, speed))["fill_speed_mm_s"], speed)
+        for speeds in ((90, 30), (30, 90), (60, 60), (30, 31), (150, 150), (0, 0), (30.0, 30.0), ("30", "30"), (None, None)):
+            with self.subTest(speeds):
+                self.refused(file(*speeds), "fill and inner outlines have speeds")
+        for speed in (90, 30):
+            self.refused(file(speed, speed, outlines=30), "differs from the files")
+            slow_fan = changed(META, ["miracle_config", "extrusionProfiles", "infill"], {"feedrate": speed, "fanSpeed": 0.4})
+            slow_fan = changed(slow_fan, ["miracle_config", "extrusionProfiles", "insets", "feedrate"], speed)
+            self.refused(makerbot_file(slow_fan), "differs from the files")
 
     def test_extrusion(self):
         def file(*positions, total=None):
