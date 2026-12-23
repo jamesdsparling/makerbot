@@ -22,9 +22,7 @@ The same files, sliced on the Linux machine with the default settings:
 | Right | not counted | 9, 6.5 mm2 | 0 | 2.1 mm2 |
 | Right | counted | 6, 0.5 mm2 | 0 | 0 |
 
-`slice_check.py` now counts these moves. With `--file` it still guesses the model's position from the printed lines and is about 0.1 mm off
-for these files. That hardly changes the grooves, but it reports 13 to 14 % of the lettering covered instead of 9 %. This document
-uses the position given to the slicer.
+`slice_check.py` now counts these moves. For an earlier file (`--file`) it uses the position given with `-x` and `-y`, default 0.
 
 ### Does the last 3 mm really print?
 
@@ -81,7 +79,7 @@ not tried: that is over-extrusion.
 - Both do it by overlapping lines: 2 to 3 % more plastic in a top layer that is already slightly overfull. That can make ridges, which
   these numbers don't show.
 - One shell gives a weaker wall. `coarseness` 0.01 follows the model less closely: lines cover 14 % of the lettering instead of 9 %, and
-  the plastic outside the model's outline in the top layer roughly doubles, from 4.4 to 8 or 9 mm2.
+  the plastic outside the model's outline and over the lettering in the top layer roughly doubles, from 4.4 to 8 or 9 mm2.
 - Combinations were not tried, because so little is left to gain.
 
 If a printed heart does show gaps between the outline and the fill, try `insetDistanceMultiplier` 0.9 first. In `meta.json` it changes
