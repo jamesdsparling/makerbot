@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Tests for send.py. They use simulator.py and a pretend pyusb, and never open a USB device."""
+
+import contextlib
+import errno
+import io
+import json
+import re
+import sys
+import tempfile
+import types
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import printer as client
+import send
+import usb_transport
+from simulator import HANDSHAKE, STATUS, SimulatedPrinter
+
+DATA = bytes(i * 7 % 251 for i in range(client.BLOCK * 2 + 1000))
+READ_ONLY = {"handshake", "get_system_information", "birdwing_list"}
+UPLOAD = READ_ONLY | {"put_init", "put_raw", "put_term"}
+
+
+def makerbot_file(meta=None, moves=((0, 0, 0.2, 0), (10, 0, 0.2, 1)), extra=()):
+    commands = [{"command": {"function": "move", "parameters": dict(zip("xyza", p)),
+                             "metadata": {"relative": dict.fromkeys("xyza", False)}}} for p in moves]
+    commands += [{"command": {"function": name, "parameters": {}, "metadata": {}}} for name in extra]
+    content = {"bot_type": "replicator_5", "tool_type": "mk12", "extruder_temperature": 215, "toolhead_0_temperature": 215,
+               "chamber_temperature": 0, "material": "PLA", "duration_s": 460, "extrusion_distance_mm": 1, "extrusion_mass_g": 1,
+               "miracle_config": {"doRaft": False, "raftBaseWidth": 0, "raftBaseThickness": 0},
+               "printer_settings": {"layer_height": 0.2, "infill": 0.1, "support": False, "raft": False}, **(meta or {})}
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("meta.json", json.dumps(content))
+        archive.writestr("print.jsontoolpath", json.dumps(commands))
+    return out.getvalue()
+
+
+def connected(simulated, timeout=0.05):
+    result = client.Printer(simulated, timeout)
+    result.connect()
+    return result
+
+
+class Calls(unittest.TestCase):
+    def test_only_the_listed_calls_exist(self):
+        self.assertEqual(set(client.ALLOWED), UPLOAD)
+
+    def test_other_calls_are_never_sent(self):
+        simulated = SimulatedPrinter()
+        printer = connected(simulated)
+        before = len(simulated.calls)
+        for method in ("print", "print_again", "process_method", "brooklyn_upload", "preheat", "load_filament", "home", "park",
+                       "machine_action_command", "machine_query_command", "update_mac_address", "set_keys", "cancel",
+                       "reset_to_factory", "toggle_sound", "change_machine_name", "PUT_INIT", "", None):
+            with self.assertRaises(client.NotAllowed):
+                printer.call(method, {})
+        self.assertEqual(len(simulated.calls), before)
+
+    def test_parameters_are_checked(self):
+        init = {"file_path": "/things/a.makerbot", "file_id": 1, "block_size": client.BLOCK, "length": 5}
+        client.encode("put_init", init, 1)
+        for path in ("/firmware/a.makerbot", "/things/../firmware/a.makerbot", "/current_thing/a.makerbot", "/things/a.zip",
+                     "/things/x/a.makerbot", "things/a.makerbot", "/things/a.makerbot\n", "/things/.makerbot", None):
+            with self.assertRaises(client.NotAllowed):
+                client.encode("put_init", {**init, "file_path": path}, 1)
+        for method, params, block in (("put_init", {**init, "extra": 1}, None), ("put_init", {}, None), ("put_init", init, b"x"),
+                                      ("put_init", {**init, "length": True}, None), ("birdwing_list", {"path": "/"}, None),
+                                      ("handshake", {"username": "x"}, None), ("put_raw", {"file_id": 1, "length": 2}, b"x"),
+                                      ("put_raw", {"file_id": 1, "length": 1}, None)):
+            with self.assertRaises(client.NotAllowed):
+                client.encode(method, params, 1, block)
+
+    def test_only_the_client_writes_to_a_transport(self):
+        directory = Path(send.__file__).parent
+        writes = {path.name: len(re.findall(r"transport\.write\(", path.read_text())) for path in directory.glob("*.py")
+                  if path.name != Path(__file__).name}
+        self.assertEqual({name: count for name, count in writes.items() if count}, {"printer.py": 2})
+
+
+class Upload(unittest.TestCase):
+    def test_file_arrives_byte_for_byte(self):
+        for size in (1, 512, client.BLOCK - 1, client.BLOCK, client.BLOCK + 1, len(DATA)):
+            simulated = SimulatedPrinter()
+            connected(simulated).upload("a.makerbot", DATA[:size])
+            self.assertEqual(simulated.files, {"things/a.makerbot": DATA[:size]})
+            self.assertLessEqual({method for method, _ in simulated.calls}, UPLOAD)
+
+    def fails(self, simulated, error, text):
+        with self.assertRaisesRegex(error, text) as caught:
+            connected(simulated).upload("a.makerbot", DATA)
+        return str(caught.exception)
+
+    def test_damaged_file_is_refused_and_gone(self):
+        simulated = SimulatedPrinter(flip_byte=40000)
+        self.assertNotIn("incomplete", self.fails(simulated, client.Refused, "crc check"))
+        self.assertEqual(simulated.files, {})
+
+    def test_disconnect(self):
+        self.assertIn("incomplete a.makerbot", self.fails(SimulatedPrinter(drop_after=50000), client.PrinterError, "lost the connection"))
+
+    def test_refusals(self):
+        for method in ("put_init", "put_raw", "put_term"):
+            simulated = SimulatedPrinter(refuse={method: (45, "Open for write failure")})
+            text = self.fails(simulated, client.PrinterError, f"refused {method}: Open for write failure \\(code 45\\)")
+            self.assertEqual("incomplete" in text, bool(simulated.files))
+
+    def test_no_answer(self):
+        simulated = SimulatedPrinter(silent=("put_raw",))
+        self.assertNotIn("incomplete", self.fails(simulated, client.NoAnswer, "no answer to put_raw"))
+        self.assertEqual(simulated.files, {})
+
+    def test_stopped_by_the_user(self):
+        simulated = SimulatedPrinter()
+        with self.assertRaises(KeyboardInterrupt):
+            connected(simulated).upload("a.makerbot", DATA, mock.Mock(side_effect=KeyboardInterrupt))
+        self.assertEqual(simulated.files, {})
+
+    def test_nothing_is_written_when_busy_or_taken(self):
+        busy = {**STATUS, "current_process": {"name": "PrintProcess", "step": "printing"}}
+        for simulated, text in ((SimulatedPrinter(status=busy), "busy \\(PrintProcess, printing"),
+                                (SimulatedPrinter({"things/A.makerbot": b"old"}), "already has")):
+            self.fails(simulated, client.PrinterError, text)
+            self.assertLessEqual({method for method, _ in simulated.calls}, READ_ONLY)
+
+    def test_bad_names(self):
+        for name in ("a.gcode", "../a.makerbot", "a/b.makerbot", ".makerbot", "é.makerbot", "a" * 80 + ".makerbot"):
+            with self.assertRaisesRegex(client.PrinterError, "can't use the name"):
+                connected(SimulatedPrinter()).upload(name, DATA)
+
+
+class Connect(unittest.TestCase):
+    def test_leftovers_are_dropped(self):
+        for stale in (b'"x": {"a": 1}}}', b'{"jsonrpc": "2.0", "id": 1, "result": 5}', b'\xff\x00 {"cut of'):
+            simulated = SimulatedPrinter(stale=stale)
+            printer = connected(simulated)
+            self.assertEqual(printer.status(), STATUS)
+
+    def test_wrong_printer(self):
+        for handshake in ({**HANDSHAKE, "bot_type": "mini_4"}, {}, None):
+            with self.assertRaisesRegex(client.PrinterError, "not a replicator_5"):
+                connected(SimulatedPrinter(handshake=handshake))
+
+    def test_silent_printer(self):
+        with self.assertRaisesRegex(client.NoAnswer, "handshake"):
+            connected(SimulatedPrinter(silent=("handshake",)))
+
+
+class Command(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.file = Path(directory.name) / "cube.makerbot"
+
+    def run_main(self, *argv, simulated=None):
+        connect = mock.Mock(return_value=simulated)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = send.main([str(arg) for arg in argv], connect)
+        return code, out.getvalue(), err.getvalue(), connect
+
+    def test_status_only_reads(self):
+        simulated = SimulatedPrinter()
+        code, out, _, _ = self.run_main("status", simulated=simulated)
+        self.assertEqual(code, 0)
+        for text in ("2.6.1.724", "Smart Extruder 12.1 (mk12), 24 C", "idle"):
+            self.assertIn(text, out)
+        self.assertNotIn("SIMULATED", out)
+        self.assertEqual([method for method, _ in simulated.calls], ["handshake", "get_system_information"])
+        self.assertTrue(simulated.closed)
+
+    def test_status_with_missing_fields(self):
+        code, out, _, _ = self.run_main("status", simulated=SimulatedPrinter(handshake={"bot_type": "replicator_5"}, status={}))
+        self.assertEqual((code, "?.?.?.?" in out), (0, True))
+
+    def test_upload(self):
+        self.file.write_bytes(makerbot_file())
+        simulated = SimulatedPrinter()
+        code, out, err, _ = self.run_main("upload", self.file, "--name", "other.makerbot", simulated=simulated)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Nothing was started", out)
+        self.assertEqual(simulated.files, {"things/other.makerbot": self.file.read_bytes()})
+
+    def test_unchecked_files_never_reach_the_printer(self):
+        bad = [makerbot_file({key: value}) for key, value in (
+            ("bot_type", "mini_4"), ("tool_type", "mk13"), ("extruder_temperature", 230), ("toolhead_0_temperature", 230),
+            ("extruder_temperatures", [230]), ("chamber_temperature", 60), ("platform_temperature", 60))]
+        bad += [makerbot_file(moves=((0, 0, 0.2, 0), (200, 0, 0.2, 1))), makerbot_file(extra=["set_toolhead_temperature"]),
+                b"not a zip", makerbot_file()[:-30]]
+        for data in bad:
+            self.file.write_bytes(data)
+            code, _, err, connect = self.run_main("upload", self.file)
+            self.assertEqual(code, 1)
+            self.assertIn("failed the checks", err)
+            connect.assert_not_called()
+
+    def test_errors_are_one_message(self):
+        code, _, err, _ = self.run_main("upload", self.file)
+        self.assertEqual((code, "No such file" in err), (1, True))
+
+
+class FakeUsbError(OSError):
+    pass
+
+
+class Usb(unittest.TestCase):
+    """The USB transport against a pretend pyusb."""
+
+    def setUp(self):
+        self.incoming = mock.Mock(bEndpointAddress=0x81, bmAttributes=2, wMaxPacketSize=512)
+        self.outgoing = mock.Mock(bEndpointAddress=0x02, bmAttributes=2, wMaxPacketSize=512)
+        self.outgoing.write.side_effect = lambda data, timeout: len(data)
+        self.core = types.SimpleNamespace(USBError=FakeUsbError, NoBackendError=type("NoBackendError", (ValueError,), {}),
+                                          find=mock.Mock(return_value=[mock.Mock()]))
+        self.util = types.SimpleNamespace(
+            ENDPOINT_TYPE_BULK=2, ENDPOINT_IN=0x80, ENDPOINT_OUT=0, endpoint_type=lambda attributes: attributes & 3,
+            endpoint_direction=lambda address: address & 0x80, claim_interface=mock.Mock(), dispose_resources=mock.Mock(),
+            find_descriptor=mock.Mock(return_value=[self.outgoing, self.incoming]))
+        usb = types.ModuleType("usb")
+        usb.core, usb.util = self.core, self.util
+        patch = mock.patch.dict(sys.modules, {"usb": usb, "usb.core": self.core, "usb.util": self.util})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_every_write_ends_with_a_short_packet_or_is_full_size(self):
+        for size in (1, 511, 512, 1024, 8192, 8192 + 512, 32768, 1000):
+            self.outgoing.write.reset_mock()
+            usb_transport.UsbTransport().write(DATA[:size])
+            chunks = [call.args[0] for call in self.outgoing.write.call_args_list]
+            self.assertEqual(b"".join(chunks), DATA[:size])
+            for chunk in chunks:
+                self.assertTrue(len(chunk) == 8192 or len(chunk) % 512, len(chunk))
+
+    def test_read(self):
+        transport = usb_transport.UsbTransport()
+        self.incoming.read.side_effect = [b"abc", FakeUsbError(errno.ETIMEDOUT, "timeout"), FakeUsbError(errno.ENODEV, "gone")]
+        self.assertEqual((transport.read(), transport.read()), (b"abc", b""))
+        with self.assertRaises(client.Disconnected):
+            transport.read()
+
+    def test_write_errors(self):
+        transport = usb_transport.UsbTransport()
+        for effect in (FakeUsbError(errno.ENODEV, "gone"), [0]):
+            self.outgoing.write.side_effect = effect
+            with self.assertRaises(client.Disconnected):
+                transport.write(b"x")
+
+    def test_wrong_number_of_printers(self):
+        for devices, text in (([], "no printer"), ([1, 2], "more than one")):
+            self.core.find.return_value = devices
+            with self.assertRaisesRegex(client.PrinterError, text):
+                usb_transport.UsbTransport()
+
+    def test_busy_device_is_released(self):
+        self.util.claim_interface.side_effect = FakeUsbError(errno.EACCES, "Access denied")
+        with self.assertRaisesRegex(client.PrinterError, "Access denied"):
+            usb_transport.UsbTransport()
+        self.util.dispose_resources.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Run send.py with the Python and pyusb from python.nix. The first run downloads them into the Nix store.
+here=$(cd "$(dirname "$0")" && pwd)
+python=$(nix-build --no-out-link "$here/python.nix") || exit 1
+exec "$python/bin/python3" -B "$here/send.py" "$@"
