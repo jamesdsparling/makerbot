@@ -41,5 +41,31 @@ From James, and read from his three photos, which are not in the repository.
 
 - A file without thumbnails, which is what `slice.py` writes.
 - Supports, printing without a raft, and other layer heights or infill.
-- Other positions, and models larger than this cube.
+- Other positions. (A larger model: print 2.)
 - Loading from a USB stick: it hangs, see `docs/usb-loading.md`.
+
+## 2. Heart, left half, 2026-12-23
+
+**It printed, but the top surface is poor.** James: "Imperfections in the lettering, especially the 0 in 10 and 6 in 2026. Generally poor
+quality top surface, cuts/holes visible and inconsistent layer line blending. General outline and zigzag are good."
+
+| | |
+|---|---|
+| Model | `print_left.stl` from James's heart design, 3 mm thick, before its lettering was made larger |
+| File | `print_left.makerbot`, SHA-256 `49958815...c88def` |
+| Settings | PLA, 215 C, 0.2 mm layers, 10% infill, 2 shells, raft, no supports; fill at the default 90 mm/s |
+| Slicer's estimate | 20 layers (5 of them raft), 16 min 21 s, 3.27 g |
+
+### Seen, and why
+
+From one of James's photos, which is not in the repository, laid over the path of the top layer.
+
+| Seen | Cause | How sure |
+|---|---|---|
+| Slits between the fill lines, over the whole top | Too little plastic in the fill at 90 mm/s. The slower parts, the outline and first layer, came out well | Likely, not proven |
+| | Filament thinner than the slicer assumes. Not measured | Possible |
+| Big blob in the "0" of "17.10" | The file ends on the 0.7 mm island in that "0", so the nozzle retracts and stops there | Likely |
+| Strings over the lettering and in the hole | Ooze while the nozzle travels | Possible |
+
+This print shows that the advice in `surface-settings.md` to change nothing was wrong. `slice.py --slow-fill` is there to test the likely
+cause; nothing has been printed with it yet.

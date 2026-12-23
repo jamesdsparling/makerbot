@@ -1,11 +1,36 @@
 # Slicer settings and gaps in top surfaces
 
-**Change nothing.** Most of the gaps reported for James's heart design were very probably a measuring error; no print has confirmed that yet.
-If the last 3 mm of each line prints as described below, what is left is 0.9 mm2 (left half) and 0.5 mm2 (right half) of specks, none
-larger than about 0.2 mm2. The settings that clearly reduce them on both halves push out more plastic, except printing one shell, which
-gives a weaker wall.
+**If the top has slits between the fill lines, try `slice.py --slow-fill`.** It prints the fill and the inner outlines at 30 mm/s instead of
+90. It is off by default, because no print has shown yet that it helps.
 
-Everything here is worked out from sliced files (2026-12-23). The heart has not been printed.
+This page first said "change nothing". That was wrong: it was worked out from sliced files only, and the left half of James's heart design
+then printed with a poor top (`print-tests.md`, print 2). The numbers below show where the slicer plans lines, not how much plastic arrives.
+
+## Slits in the printed heart
+
+The slits lie between the fill lines, over the whole top. James's photo was laid over the path of the top layer (the outlines overlap 97 %).
+
+| | |
+|---|---|
+| Shown by the photo and the file | The slits are not the unfed line ends described below: those are only about 3 % of the top. The fill and the inner outlines are printed at 90 mm/s. The parts that came out well are slower: the outer outline (20 mm/s) and the first layer (30 mm/s) |
+| Likely, not proven | At 90 mm/s the short, turning fill lines get too little plastic |
+| Possible | The filament is thinner than the 1.77 mm the slicer assumes. At 1.70 mm everything gets 8 % less plastic. James's filament has not been measured |
+
+### What `--slow-fill` changes
+
+It sets `extrusionProfiles.infill.feedrate` and `extrusionProfiles.insets.feedrate` to 30. For the printed heart half:
+
+| | Default | `--slow-fill` |
+|---|---|---|
+| Fill and inner outlines | 90 mm/s | 30 mm/s |
+| Time | 16.4 min | 19.3 min |
+| Filament | 1.07 m | 1.07 m |
+
+In `meta.json` only those two settings change, besides the time, flow, command count and id. The raft, the outer outline and bridges keep
+their speeds. The speed applies to all fill, not only the top: `roofSurfaceFills` has no effect in this slicer, also when it is mapped.
+
+To find the cause, measure the filament first, then print the same model with and without `--slow-fill`. If both have slits, speed is not the
+main cause.
 
 ## The measuring error
 
@@ -34,9 +59,12 @@ Two things support it. Neither is a direct measurement:
   these moves. One is always the outline, at the same corner, so a real gap would show as a notch there. James's photos show square edges
   and a closed top, with one small dark mark near a top corner; whether that mark is related is not known.
 
-The end of a line may still come out thinner than the rest. Only a print of the heart can show that.
+The end of a line may still come out thinner than the rest. The printed heart does not settle that: it has slits
+everywhere, not only at line ends.
 
-## Settings tried
+## Other settings tried
+
+Worked out from sliced files before the heart was printed. Speeds were left alone.
 
 23 changes, one at a time, each on both halves at the same six plate positions up to 0.4 mm apart (288 slices with the defaults, on the
 Mac). Several positions are needed because the uncorrected numbers moved by up to 3 mm2 with position alone. The values are averages with
@@ -72,7 +100,7 @@ No useful change in the grooves (within 0.1 mm2):
 The schema (`miracle_grue --config-schema`) also has `extrusionVolumeMultiplier` (not set), which feeds more plastic everywhere. It was
 not tried: that is over-extrusion.
 
-## Why none is recommended
+## Why none of these is recommended
 
 - The two best, `insetDistanceMultiplier` 0.9 and `infillShellSpacingMultiplier` 0.45, save 0.2 to 0.5 mm2 of specks on a surface of
   several hundred mm2. In the pictures the top looks almost the same, and the lettering is unchanged.
@@ -80,9 +108,9 @@ not tried: that is over-extrusion.
   these numbers don't show.
 - One shell gives a weaker wall. `coarseness` 0.01 follows the model less closely: lines cover 14 % of the lettering instead of 9 %, and
   the plastic outside the model's outline and over the lettering in the top layer roughly doubles, from 4.4 to 8 or 9 mm2.
-- Combinations were not tried, because so little is left to gain.
+- Combinations were not tried, because the planned lines leave so little to gain.
 
-If a printed heart does show gaps between the outline and the fill, try `insetDistanceMultiplier` 0.9 first. In `meta.json` it changes
-one setting, `miracle_config.insetDistanceMultiplier` from 1.0 to 0.9, besides the time,
+If a print with `--slow-fill` still shows gaps between the outline and the fill, try `insetDistanceMultiplier` 0.9
+first. In `meta.json` it changes one setting, `miracle_config.insetDistanceMultiplier` from 1.0 to 0.9, besides the time,
 filament, flow and command counts that differ in every file. `tools/send/file_check.py` refuses such a file until its settings check
 is extended.

@@ -26,7 +26,8 @@ a file that differs is refused, also when the difference is harmless:
 - **JSON:** no repeated keys, no NaN or Infinity.
 - **`meta.json`:** exactly the known keys. The model, material, versions and all temperatures have fixed values. `machine_config` and
   `miracle_config`, with the nested temperatures, must match a hash, apart from 13 named settings that follow from the options of `slice.py`
-  and one copy of `maxSparseFillThickness`. Those only need the right type and a plausible value.
+  and one copy of `maxSparseFillThickness`. Those only need the right type and a plausible value. The speeds of the fill and the inner
+  outlines must both be 90 mm/s (the default) or both 30 (`--slow-fill`).
 - **Toolpath:** only `move`, `toggle_fan` and `fan_duty`, each with exactly its known fields. A `move` has x, y, z, a and a feedrate up to
   150 mm/s, and is never relative.
 - **Extrusion:** the last `a` must match both extrusion distances in `meta.json` within 0.01 mm. New filament is limited to 0.35 mm per mm of
@@ -36,7 +37,9 @@ a file that differs is refused, also when the difference is harmless:
 Tested on 2026-12-23 with 192 slices of an overhanging model (six layer heights from 0.1 to 0.3 mm, infill 0 to 100%, with and without
 supports and raft), and with the three cubes from #6: all pass. The extrusion limits were measured on 276 other slices of four models (the
 same ranges), those three cubes and 8 files from the macOS 3.10.1 slicer: all pass. When `slice.py` gets a new option or slicer version,
-this check can start refusing its files. Compare the new files with old ones before changing `SETTINGS`, `VARIABLE` or the extrusion limits.
+this check can start refusing its files. For `--slow-fill`, 96 slices of the heart from the macOS slicer (three layer heights, four infills,
+raft and supports on and off, half of them slow) all pass, and files with 90 and 30 mixed or with 60 are refused.
+Compare the new files with old ones before changing `SETTINGS`, `VARIABLE` or the extrusion limits.
 
 On the printer it refuses when something is running or the name is already taken.
 
