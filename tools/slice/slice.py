@@ -22,6 +22,7 @@ TOOL_TYPE = "mk12"
 PLA_TEMPERATURE = 215
 PLATE = (252.0, 199.0, 148.0)  # build volume in mm; X0 Y0 is the centre of the plate
 LINE_WIDTH = 0.4  # nozzle diameter
+SUPPORT_ANGLE = 68.0  # MakerBot's default for PLA, degrees from vertical
 EPSILON = 0.001
 
 
@@ -168,6 +169,8 @@ def check_result(path):
         "layer_height_mm": settings["layer_height"],
         "infill_percent": round(settings["infill"] * 100, 3),
         "supports": settings["support"],
+        "support_angle": profile["supportAngle"],
+        "support_bridges": profile["doSupportUnderBridges"],
         "raft": settings["raft"],
         "layers": layers,
         "duration_s": meta["duration_s"],
@@ -197,6 +200,11 @@ def parse_args(argv):
     parser.add_argument("--layer-height", type=number(0.1, 0.3), default=0.2, metavar="MM", help="0.1 to 0.3 (default 0.2)")
     parser.add_argument("--infill", type=number(0, 100), default=10.0, metavar="PERCENT", help="0 to 100 (default 10)")
     parser.add_argument("--supports", action="store_true", help="print supports under overhangs (default: none)")
+    parser.add_argument("--support-angle", type=number(0, 90), metavar="DEGREES",
+                        help="with --supports: support surfaces that lean out more than this from vertical, 0 to 90 "
+                             f"(default {SUPPORT_ANGLE:g}); lower means more support")
+    parser.add_argument("--support-bridges", action="store_true",
+                        help="with --supports: also support spans held up at both ends (default: none)")
     parser.add_argument("--no-raft", dest="raft", action="store_false", help="print without a raft (default: raft)")
     parser.add_argument("--slicer-dir", type=Path, metavar="DIR",
                         default=os.environ.get("MAKERBOT_SLICER_DIR") or Path.home() / "makerbot-slicer",
@@ -204,6 +212,10 @@ def parse_args(argv):
     args = parser.parse_args(argv)
     if args.output.suffix != ".makerbot":
         parser.error("the output file must end in .makerbot")
+    if not args.supports and (args.support_angle is not None or args.support_bridges):
+        parser.error("--support-angle and --support-bridges need --supports")
+    if args.support_angle is None:
+        args.support_angle = SUPPORT_ANGLE
     return args
 
 
@@ -219,6 +231,8 @@ def slice_model(args):
         "layerHeight": args.layer_height,
         "infillDensity": args.infill / 100,
         "doSupport": args.supports,
+        "supportAngle": args.support_angle,
+        "doSupportUnderBridges": args.support_bridges,
         "doRaft": args.raft,
     }
     with tempfile.TemporaryDirectory(prefix="makerbot-slice-") as name:
