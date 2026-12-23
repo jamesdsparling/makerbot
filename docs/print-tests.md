@@ -19,14 +19,14 @@ the USB cable, without MakerBot Desktop.
 
 ### Result
 
-Read from James's three photos, which are not in the repository.
+From James, and read from his three photos, which are not in the repository.
 
 - **Position: as asked.** The raft's centre is about 61 mm right of the plate's centre and 40 mm behind it. This is an estimate from
-  pixels, good to a few mm. It confirms that positive X is right and positive Y is the back, if the photo was taken from the front of the
-  printer, as it appears to be.
+  pixels, good to a few mm. It confirms that positive X is right and positive Y is the back, seen from the front of the printer.
 - **Raft:** flat on the tape. The cube came off it.
 - **Cube:** square edges and a closed top, with one small dark mark near a top corner.
-- **Size: not measured yet.** It should be 10 mm on each side.
+- **Size: 10 mm**, as in the model (James).
+- **Quality:** "as expected for this printer, no issues" (James).
 
 ### Seen on the plate
 
@@ -34,8 +34,8 @@ Read from James's three photos, which are not in the repository.
   probably oozed on the way (inferred).
 - **A line along the front edge**, roughly 5 to 15 mm from the front edge, estimated from the photo: a clear line from the left side to
   about 25 mm right of the centre, then faint traces almost to the right edge. That the traces belong to the same line is inferred. The file
-  extrudes only at X 51 to 69 and Y 31 to 49, so the line is not from the file. It is probably the printer's own start line (inferred). If so,
-  every print wears the tape there.
+  extrudes only at X 51 to 69 and Y 31 to 49, so the line is not from the file. It is the printer
+  starting extrusion, which is normal (James), so expect the tape to wear there.
 
 ### Not tested
 
