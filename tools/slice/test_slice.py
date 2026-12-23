@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for slice.py. The slicing tests need Linux and setup.sh, and are skipped elsewhere."""
+"""Tests for slice.py. The slicing tests need setup.sh (Linux) or setup-mac.sh (Mac), and are skipped without it."""
 
 import contextlib
 import io
@@ -18,7 +18,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import slice as tool
 
-SLICER_DIR = Path(os.environ.get("MAKERBOT_SLICER_DIR") or Path.home() / "makerbot-slicer")
+SLICER_DIR = tool.slicer_dir()
+SETUP = Path(tool.__file__).with_name("setup-mac.sh" if sys.platform == "darwin" else "setup.sh")
 FACES = ((0, 2, 3), (0, 3, 1), (4, 5, 7), (4, 7, 6), (0, 1, 5), (0, 5, 4),
          (2, 6, 7), (2, 7, 3), (0, 4, 6), (0, 6, 2), (1, 3, 7), (1, 7, 5))
 
@@ -108,22 +109,20 @@ class Pure(unittest.TestCase):
             self.assertEqual(stop.exception.code, 2)
 
 
-@unittest.skipUnless(sys.platform == "linux", "setup.sh needs Linux")
 class Setup(unittest.TestCase):
     def test_keeps_a_root_it_did_not_make(self):
         with tempfile.TemporaryDirectory() as name:
             mine = Path(name) / "root/mine.txt"
             mine.parent.mkdir()
             mine.write_text("mine")
-            script = Path(tool.__file__).with_name("setup.sh")
-            result = subprocess.run(["bash", str(script), name], capture_output=True, text=True)
+            result = subprocess.run(["bash", str(SETUP), name], capture_output=True, text=True)
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn("not made by setup.sh", result.stderr)
+            self.assertIn(f"not made by {SETUP.name}", result.stderr)
             self.assertEqual(mine.read_text(), "mine")
             self.assertEqual(os.listdir(name), ["root"])
 
 
-@unittest.skipUnless((SLICER_DIR / "root/.packages").is_file(), "needs setup.sh")
+@unittest.skipUnless((SLICER_DIR / "root/.packages").is_file(), f"needs {SETUP.name}")
 class Slicing(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

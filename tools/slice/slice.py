@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Slice an STL into a .makerbot file for the Replicator (5th Generation) with MakerBot's command-line slicer.
 
-Runs on Linux x86_64 after setup.sh. See docs/slicer.md. Prints a JSON summary; exits non-zero on failure.
+Runs on Linux x86_64 after setup.sh (docs/slicer.md) and on a Mac after setup-mac.sh (docs/mac.md).
+Prints a JSON summary. Exits with 1 if slicing fails and with 3 if the slicer is missing or can't start.
 """
 
 import argparse
@@ -24,10 +25,21 @@ PLATE = (252.0, 199.0, 148.0)  # build volume in mm; X0 Y0 is the centre of the 
 LINE_WIDTH = 0.4  # nozzle diameter
 SUPPORT_ANGLE = 68.0  # MakerBot's default for PLA, degrees from vertical
 EPSILON = 0.001
+UNAVAILABLE = 3  # exit code: the slicer is missing or can't start
 
 
 class SliceError(Exception):
     pass
+
+
+class SlicerUnavailable(SliceError):
+    """The slicer is missing or can't start on this computer, whatever the model is."""
+
+
+def slicer_dir():
+    """Return the directory made by setup.sh or setup-mac.sh."""
+    default = "~/.local/share/makerbot-slicer" if sys.platform == "darwin" else "~/makerbot-slicer"
+    return Path(os.environ.get("MAKERBOT_SLICER_DIR") or default).expanduser()
 
 
 def read_stl(path):
@@ -81,11 +93,11 @@ def sandbox():
     if shutil.which("nix"):
         return ["nix", "--extra-experimental-features", "nix-command flakes",
                 "shell", "nixpkgs#bubblewrap", "-c", "bwrap"]
-    raise SliceError("bubblewrap (bwrap) not found, and no nix to fetch it with")
+    raise SlicerUnavailable("bubblewrap (bwrap) not found, and no nix to fetch it with")
 
 
-def run_slicer(root, work, overrides):
-    """Run MakerBot's sliceconfig on work/model.stl, without network, seeing only root and work."""
+def linux_command(root, work):
+    """Return the start of a command that runs without network and sees only root and work, the paths in there, and its environment."""
     command = sandbox() + ["--unshare-all", "--die-with-parent", "--clearenv"]
     for name in ("usr", "lib", "lib64", "etc"):
         command += ["--ro-bind", str(root / name), "/" + name]
@@ -93,11 +105,47 @@ def run_slicer(root, work, overrides):
         "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--bind", str(work), "/work", "--chdir", "/work",
         "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/tmp",
         "--setenv", "LC_ALL", "C.UTF-8", "--setenv", "LD_LIBRARY_PATH", "/usr/lib",
-        "/usr/bin/python3.5", "/usr/bin/sliceconfig", "slice", "--machine_id", BOT_TYPE,
-        "--user-overrides", json.dumps(overrides), "--input", "/work/model.stl", "--output", "/work/out.makerbot",
+        "/usr/bin/python3.5", "/usr/bin/sliceconfig",
     ]
-    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
+    return command, "/work", None
+
+
+def mac_command(root, work):
+    """The same for the macOS slicer. It is an Intel program that macOS runs through Rosetta, without a sandbox."""
+    environment = {
+        "PATH": f"{root}:/usr/bin:/bin", "HOME": str(work), "TMPDIR": str(work), "LC_ALL": "en_US.UTF-8",
+        "PYTHONHOME": str(root), "PYTHONDONTWRITEBYTECODE": "1", "DYLD_LIBRARY_PATH": str(root / "lib"),
+    }
+    return [str(root / "python3.4m"), str(root / "sliceconfig")], str(work), environment
+
+
+def check_mac_start(root, environment):
+    """Raise SlicerUnavailable if one of the slicer's programs can't start, for example because macOS has no Rosetta."""
+    for command in (["python3.4m", "-c", "import ctypes, jsonschema"], ["miracle_grue", "--help"], ["mbacceleration", "--help"]):
+        try:
+            result = subprocess.run([str(root / command[0]), *command[1:]], env=environment, stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True, errors="replace", timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise SlicerUnavailable(f"the slicer can't start: {error}")
+        if result.returncode:
+            raise SlicerUnavailable(f"the slicer can't start: {command[0]} (exit {result.returncode}): {result.stderr.strip()[-500:]}")
+
+
+def run_slicer(root, work, overrides):
+    """Run MakerBot's sliceconfig on work/model.stl."""
+    mac = sys.platform == "darwin"
+    command, inside, environment = (mac_command if mac else linux_command)(root, work)
+    command += [
+        "slice", "--machine_id", BOT_TYPE,
+        "--user-overrides", json.dumps(overrides), "--input", f"{inside}/model.stl", "--output", f"{inside}/out.makerbot",
+    ]
+    try:
+        result = subprocess.run(command, env=environment, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
+    except OSError as error:
+        raise SlicerUnavailable(f"the slicer can't start: {error}")
     if result.returncode or not (work / "out.makerbot").is_file():
+        if mac:
+            check_mac_start(root, environment)
         output = (result.stdout + result.stderr).strip()
         raise SliceError(f"the slicer failed (exit {result.returncode}):\n{output[-3000:]}")
 
@@ -204,9 +252,8 @@ def parse_args(argv):
     parser.add_argument("--support-bridges", action="store_true",
                         help="with --supports: also support spans held up at both ends (default: none)")
     parser.add_argument("--no-raft", dest="raft", action="store_false", help="print without a raft (default: raft)")
-    parser.add_argument("--slicer-dir", type=Path, metavar="DIR",
-                        default=os.environ.get("MAKERBOT_SLICER_DIR") or Path.home() / "makerbot-slicer",
-                        help="directory made by setup.sh (default $MAKERBOT_SLICER_DIR or ~/makerbot-slicer)")
+    parser.add_argument("--slicer-dir", type=Path, metavar="DIR", default=slicer_dir(),
+                        help="directory made by setup.sh or setup-mac.sh (default $MAKERBOT_SLICER_DIR or %(default)s)")
     args = parser.parse_args(argv)
     if args.output.suffix != ".makerbot":
         parser.error("the output file must end in .makerbot")
@@ -220,7 +267,8 @@ def parse_args(argv):
 def slice_model(args):
     root = (args.slicer_dir / "root").resolve()
     if not (root / ".packages").is_file():
-        raise SliceError(f"no slicer in {root}: run setup.sh first")
+        setup = "setup-mac.sh" if sys.platform == "darwin" else "setup.sh"
+        raise SlicerUnavailable(f"no slicer in {root}: run tools/slice/{setup} first")
     corners = read_stl(args.stl)
     size = place(corners, args.x, args.y)
     half = (size[0] / 2, size[1] / 2)
@@ -255,7 +303,7 @@ def main(argv=None):
         summary = slice_model(args)
     except (SliceError, OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
         print(f"slice.py: {type(error).__name__ + ': ' if not isinstance(error, SliceError) else ''}{error}", file=sys.stderr)
-        return 1
+        return UNAVAILABLE if isinstance(error, SlicerUnavailable) else 1
     print(json.dumps(summary, indent=2))
     return 0
 
