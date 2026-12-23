@@ -22,7 +22,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "slice")]
 sys.dont_write_bytecode = True  # keep the checkout clean
 import place
 import dispatch
-from test_slice import box, move
+from test_slice import box, leaning, move
 import slice as slicer
 
 CHROME = next(filter(None, map(shutil.which, (
@@ -103,10 +103,22 @@ class Local(Picker):
         self.assertIn("error", self.call("/api/printed", {"id": first["id"], "value": "true"}, status=422))
 
     def test_refuses(self):
-        for query, body in (({"x": 120}, self.cube), ({"x": "nan"}, self.cube), ({"infill": "x"}, self.cube), ({}, b"")):
+        for query, body in (({"x": 120}, self.cube), ({"x": "nan"}, self.cube), ({"infill": "x"}, self.cube), ({}, b""),
+                            ({"support_angle": "50"}, self.cube), ({"support_bridges": "true"}, self.cube),
+                            ({"supports": "true", "support_angle": "nan"}, self.cube)):
             self.call("/api/slice", {**SETTINGS, "name": "a", **query}, body, status=422)
         self.call("/api/preview", SETTINGS, b"not an stl", status=422)
         self.assertEqual(self.call("/api/state")["prints"], [])
+
+    def test_options(self):
+        """The options that reach slice.py. Without the new settings they are the same as before."""
+        plain = ["-x", "1.00", "-y", "2.00", "--layer-height", "0.2", "--infill", "10"]
+        for query, extra in (({}, []), ({"slow_fill": "true"}, ["--slow-fill"]), ({"supports": "true"}, ["--supports"]),
+                             ({"supports": "true", "support_angle": "50", "support_bridges": "true"},
+                              ["--supports", "--support-bridges", "--support-angle", "50"])):
+            with mock.patch.object(dispatch, "slice_stl") as run:
+                place.slice_stl(b"", 1, 2, place.parse_settings({**SETTINGS, **query})[0])
+            self.assertEqual(run.call_args.args[1], plain + extra)
 
     def test_file_name_stays_in_the_directory(self):
         self.assertEqual(self.add(name="..%2F..%2Fa%3Bb.stl")["file"], "a_b.makerbot")
@@ -208,6 +220,25 @@ class Page(Picker):
           return [model, $("slice").disabled, $("status").className];""")
         self.assertEqual(result, [None, True, "error"])
 
+    def test_support_options_and_slow_fill(self):
+        result = self.run_page("""
+          const seen = [];
+          const look = () => seen.push([$("support_angle").checkVisibility(), $("command").textContent.split("--infill 10")[1]]);
+          await choose(); await idle(); look();
+          set("supports", true); await idle(); look();
+          set("support_angle", "50"); set("support_bridges", true); set("slow_fill", true); await idle(); look();
+          $("slice").click(); await idle();
+          set("support_angle", "5"); await idle(); seen.push([$("slice").disabled, $("status").className]);
+          set("supports", false); await idle(); look();
+          $("slice").click(); await idle();
+          return seen;""")
+        self.assertEqual(result, [[False, ""], [True, " --supports --support-angle 68"],
+                                  [True, " --supports --support-angle 50 --support-bridges --slow-fill"], [True, "error"], [False, " --slow-fill"]])
+        first, second = (entry["settings"] for entry in self.server.store.prints)
+        self.assertEqual((first["support_angle"], first["support_bridges"], first["slow_fill"]), (50, True, True))
+        self.assertEqual((second["supports"], second["support_bridges"], second["slow_fill"]), (False, False, True))
+        self.assertNotIn("support_angle", second)
+
     def test_slices_with_the_settings_of_the_outline(self):
         # A field changed without the page noticing must not reach the slicer.
         self.run_page("""await choose(); await idle(); $("raft").checked = false; $("slice").click(); await idle(); return true;""")
@@ -231,6 +262,17 @@ class Live(Picker):
             for before, after in zip(shown["contact"]["lines"], entry["contact"]["lines"]):
                 for value, offset, now in zip(before, (61, -47, 61, -47), after):
                     self.assertAlmostEqual(value + offset, now, delta=0.05)
+
+    def test_support_angle_and_slow_fill(self):
+        """A 55 degree overhang gets support at 50 and not at the default. Only slower fill changes the fill speed."""
+        model = stl(leaning(55))
+        def shown(**query):
+            return self.call("/api/preview", {**SETTINGS, "raft": "false", **query}, model)
+        plain, default, low = shown(), shown(supports="true", support_angle="68"), shown(supports="true", support_angle="50")
+        self.assertEqual(default["contact"], plain["contact"])
+        self.assertGreater(len(low["contact"]["lines"]), len(plain["contact"]["lines"]))
+        self.assertGreater(low["summary"]["filament_mm"], plain["summary"]["filament_mm"])
+        self.assertEqual((plain["summary"]["fill_speed_mm_s"], shown(slow_fill="true")["summary"]["fill_speed_mm_s"]), (90, 30))
 
     def test_refuses_off_plate(self):
         answer = self.call("/api/slice", {**SETTINGS, "name": "b", "x": 94, "y": 0}, self.bracket, status=422)

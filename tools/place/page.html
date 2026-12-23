@@ -21,6 +21,7 @@
   .row { display: flex; gap: 12px; margin: 10px 0; flex-wrap: wrap; }
   .row label { flex: 1; } .row input[type=number] { width: 100%; box-sizing: border-box; font: inherit; padding: 4px 6px; }
   .check { display: block; margin: 6px 0; }
+  #support_options { margin-left: 24px; } body:not(:has(#supports:checked)) #support_options { display: none; }
   button { font: inherit; padding: 5px 12px; } #slice { font-weight: 600; width: 100%; padding: 8px; margin-top: 6px; }
   #status { min-height: 3em; margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; } #status.error { color: var(--error); }
   #command { font: 12px/1.5 ui-monospace, monospace; overflow-wrap: anywhere; user-select: all; }
@@ -54,6 +55,12 @@
     </div>
     <label class="check"><input type="checkbox" id="raft" checked> Raft</label>
     <label class="check"><input type="checkbox" id="supports"> Supports</label>
+    <div id="support_options">
+      <div class="row"><label>Support angle (degrees from vertical)<input type="number" id="support_angle" required min="10" max="80" step="1" value="68"></label></div>
+      <p class="muted">Surfaces that lean out more than this get support. Lower means more support.</p>
+      <label class="check"><input type="checkbox" id="support_bridges"> Support bridges as well</label>
+    </div>
+    <label class="check"><input type="checkbox" id="slow_fill"> Slower fill (30 mm/s instead of 90)</label>
     <button id="slice" disabled>Slice here</button>
     <p id="status" role="status">Choose a model to see its outline.</p>
     <button id="retry" hidden>Try again</button>
@@ -82,10 +89,12 @@ async function call(path, query = {}, body) {
 }
 function say(text, error = false) { $("status").textContent = text; $("status").classList.toggle("error", error); }
 function settings() {
-  return { layer_height: $("layer_height").value, infill: $("infill").value, raft: $("raft").checked, supports: $("supports").checked };
+  return { layer_height: $("layer_height").value, infill: $("infill").value, raft: $("raft").checked, supports: $("supports").checked,
+    slow_fill: $("slow_fill").checked,
+    ...($("supports").checked ? { support_angle: $("support_angle").value, support_bridges: $("support_bridges").checked } : {}) };
 }
 function invalid() {
-  const field = ["layer_height", "infill"].map($).find(input => !input.checkValidity());
+  const field = ["layer_height", "infill", ...($("supports").checked ? ["support_angle"] : [])].map($).find(input => !input.checkValidity());
   return field ? `${field.parentElement.textContent.trim()}: ${field.validationMessage}` : "";
 }
 function minutes(seconds) {
@@ -107,12 +116,13 @@ function offPlate(at) {
 }
 // The same slice as a shell command. File names are quoted: they can contain anything.
 function command() {
-  const file = $("file").files[0], { layer_height, infill, raft, supports } = settings();
+  const file = $("file").files[0], { layer_height, infill, raft, supports, support_angle, support_bridges, slow_fill } = settings();
   if (!file || !position.every(Number.isFinite) || invalid()) return "";
   const quote = name => `'./${name.replaceAll("'", `'\\''`)}'`;
   return [slicePy, quote(file.name), quote(file.name.replace(/\.stl$/i, "") + ".makerbot"),
     "-x", position[0], "-y", position[1], "--layer-height", layer_height, "--infill", infill,
-    ...(supports ? ["--supports"] : []), ...(raft ? [] : ["--no-raft"])].join(" ");
+    ...(supports ? ["--supports", "--support-angle", support_angle] : []), ...(support_bridges ? ["--support-bridges"] : []),
+    ...(raft ? [] : ["--no-raft"]), ...(slow_fill ? ["--slow-fill"] : [])].join(" ");
 }
 $("copy").onclick = async () => {
   await navigator.clipboard.writeText(command());
@@ -236,7 +246,7 @@ async function preview(recentre) {
 }
 $("file").onchange = () => preview(true);
 $("retry").onclick = () => preview(false);
-for (const id of ["layer_height", "infill", "raft", "supports"]) $(id).onchange = () => preview(false);
+for (const id of ["layer_height", "infill", "raft", "supports", "support_angle", "support_bridges", "slow_fill"]) $(id).onchange = () => preview(false);
 for (const id of ["x", "y"]) $(id).oninput = () => {
   position = [$("x").valueAsNumber, $("y").valueAsNumber];
   refresh();

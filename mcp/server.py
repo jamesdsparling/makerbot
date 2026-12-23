@@ -48,14 +48,20 @@ def slice_model(
     layer_height: LayerHeight = 0.2,
     infill: Annotated[float, Field(ge=0, le=100, description="Infill in percent")] = 10.0,
     supports: Annotated[bool, Field(description="Print supports under overhangs")] = False,
+    support_angle: Annotated[float | None, Field(ge=10, le=80, description="Only with supports: support surfaces that lean out more than "
+                                                 "this many degrees from vertical. Lower means more support. Default 68")] = None,
+    support_bridges: Annotated[bool, Field(description="Only with supports: also support spans held up at both ends")] = False,
     raft: Raft = True,
+    slow_fill: Annotated[bool, Field(description="Print the fill and the inner outlines at 30 mm/s instead of 90. May help against slits "
+                                                 "in top surfaces, not proven yet")] = False,
     overwrite: Annotated[bool, Field(description="Replace the output file if it exists")] = False,
 ) -> dict:
     """Slice an STL model into a .makerbot file. Returns the report on the file and the areas that may not print properly.
 
     The model keeps its orientation and stands on the plate. A print that does not fit on the plate is refused.
     """
-    return answer(slicing.slice_model, model, output, x, y, layer_height, infill, supports, raft, overwrite)
+    return answer(slicing.slice_model, model, output, x, y, layer_height, infill, supports, support_angle, support_bridges,
+                  raft, slow_fill, overwrite)
 
 
 @server.tool()

@@ -224,9 +224,14 @@ class Server(unittest.TestCase):
         return asyncio.run(go())
 
     def test_lists_tools_and_checks(self):
-        names, (good, bad, missing, relative) = self.session(
+        cube = {"model": str(self.dir / "cube.stl"), "output": str(self.dir / "cube.makerbot")}
+        names, (good, bad, missing, relative, *refused) = self.session(
             ("check_model", {"model": str(self.dir / "cube.stl")}), ("check_model", {"model": str(self.dir / "island.stl")}),
-            ("report", {"file": str(self.dir / "none.makerbot")}), ("check_model", {"model": "cube.stl"}))
+            ("report", {"file": str(self.dir / "none.makerbot")}), ("check_model", {"model": "cube.stl"}),
+            ("slice_model", {**cube, "support_angle": 50}), ("slice_model", {**cube, "support_bridges": True}),
+            ("slice_model", {**cube, "supports": True, "support_angle": 9}))
+        self.assertTrue(all(result.is_error for result in refused))
+        self.assertIn("need supports", refused[0].content[0].text)
         self.assertEqual(sorted(names), ["check_model", "report", "slice_model"])
         self.assertEqual(data(good)["findings"], [])
         self.assertEqual(data(bad)["findings"][0]["check"], "unsupported_island")
@@ -271,6 +276,31 @@ class Server(unittest.TestCase):
                                                      "output": str(self.dir / "lean.makerbot")}))
         findings = data(result)["findings"]
         self.assertEqual([(item["check"], item["height_mm"]) for item in findings], [("steep_overhang", [0.2, 20.0])])
+
+    @unittest.skipUnless(SLICER, "no slicer: set MAKERBOT_SLICER_HOST or set up the slicer here")
+    def test_support_angle_and_slow_fill(self):
+        """A 55 degree lean gets support at 50 and not at the default. Only slower fill changes the fill speed."""
+        slicing.tool.write_stl(self.dir / "lean 55.stl", box((20, 20, 20), lean=20 * math.tan(math.radians(55))))
+        options = ({}, {"supports": True}, {"supports": True, "support_angle": 50}, {"slow_fill": True})
+        _, results = self.session(*(("slice_model", {"model": str(self.dir / "lean 55.stl"), "raft": False,
+                                                     "output": str(self.dir / f"{i}.makerbot"), **extra}) for i, extra in enumerate(options)))
+        plain, default, low, slow = map(data, results)
+        lines = [len(slicing.support_lines(self.dir / f"{i}.makerbot")(5)) for i in range(4)]
+        self.assertEqual((lines[0], lines[1], lines[3]), (0, 0, 0))
+        self.assertGreater(lines[2], 0)
+        self.assertEqual(default["filament_mm"], plain["filament_mm"])
+        self.assertTrue(default["findings"])
+        self.assertEqual(low["findings"], [])
+        self.assertEqual([made["fill_speed_mm_s"] for made in (plain, default, low, slow)], [90, 90, 90, 30])
+
+    @unittest.skipUnless(SLICER, "no slicer: set MAKERBOT_SLICER_HOST or set up the slicer here")
+    def test_support_bridges(self):
+        bridge = box((5, 20, 10)) + box((5, 20, 10), (25, 0, 0)) + box((30, 20, 3), (0, 0, 10))
+        slicing.tool.write_stl(self.dir / "bridge.stl", bridge)
+        _, results = self.session(*(("slice_model", {"model": str(self.dir / "bridge.stl"), "supports": True, "support_bridges": on,
+                                                     "output": str(self.dir / f"bridge{on}.makerbot")}) for on in (False, True)))
+        without, bridged = map(data, results)
+        self.assertGreater(bridged["filament_mm"], without["filament_mm"])
 
 
 if __name__ == "__main__":

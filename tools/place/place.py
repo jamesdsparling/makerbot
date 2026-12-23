@@ -142,12 +142,17 @@ class Store:
 def parse_settings(query):
     try:
         settings = {"layer_height": float(query["layer_height"]), "infill": float(query["infill"]),
-                    "supports": query["supports"] == "true", "raft": query["raft"] == "true"}
+                    "supports": query["supports"] == "true", "raft": query["raft"] == "true",
+                    "support_bridges": query.get("support_bridges") == "true", "slow_fill": query.get("slow_fill") == "true"}
+        if "support_angle" in query:
+            settings["support_angle"] = float(query["support_angle"])
         x, y = float(query.get("x", 0)), float(query.get("y", 0))
     except (KeyError, ValueError):
         raise BadRequest("A setting is missing or is not a number.")
-    if not all(map(math.isfinite, (x, y, settings["layer_height"], settings["infill"]))):
+    if not all(map(math.isfinite, (x, y, settings["layer_height"], settings["infill"], settings.get("support_angle", 0)))):
         raise BadRequest("A setting is not a number.")
+    if not settings["supports"] and (settings["support_bridges"] or "support_angle" in settings):
+        raise BadRequest("The support angle and support under bridges need supports.")
     return settings, x, y
 
 
@@ -155,7 +160,9 @@ def slice_stl(stl, x, y, settings, host=None):
     """Slice the STL bytes with the model centred on (x, y). Return the .makerbot bytes and the summary."""
     options = ["-x", f"{x:.2f}", "-y", f"{y:.2f}",
                "--layer-height", f"{settings['layer_height']:g}", "--infill", f"{settings['infill']:g}"]
-    options += ["--supports"] * settings["supports"] + ["--no-raft"] * (not settings["raft"])
+    options += ["--supports"] * settings["supports"] + ["--support-bridges"] * settings["support_bridges"]
+    options += ["--support-angle", f"{settings['support_angle']:g}"] if "support_angle" in settings else []
+    options += ["--no-raft"] * (not settings["raft"]) + ["--slow-fill"] * settings["slow_fill"]
     return dispatch.slice_stl(stl, options, host)
 
 

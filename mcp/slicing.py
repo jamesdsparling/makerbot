@@ -60,7 +60,9 @@ def move_into_place(made, target, overwrite):
         raise ToolProblem(f"{target} was created by something else while slicing; choose another name or set overwrite")
 
 
-def slice_model(stl, output, x, y, layer_height, infill, supports, raft, overwrite):
+def slice_model(stl, output, x, y, layer_height, infill, supports, support_angle, support_bridges, raft, slow_fill, overwrite):
+    if not supports and (support_angle is not None or support_bridges):
+        raise ToolProblem("support_angle and support_bridges need supports")
     stl = model_path(stl)
     target = Path(output).expanduser()
     if not target.is_absolute() or target.suffix != ".makerbot":
@@ -71,7 +73,9 @@ def slice_model(stl, output, x, y, layer_height, infill, supports, raft, overwri
         raise ToolProblem(f"{target} exists; choose another name or set overwrite")
     corners, size = placed(stl, x, y)
     options = ["-x", repr(float(x)), "-y", repr(float(y)), "--layer-height", repr(float(layer_height)), "--infill", repr(float(infill))]
-    options += ["--supports"] * supports + ["--no-raft"] * (not raft)
+    options += ["--supports"] * supports + ["--support-bridges"] * support_bridges
+    options += ["--support-angle", repr(float(support_angle))] if support_angle is not None else []
+    options += ["--no-raft"] * (not raft) + ["--slow-fill"] * slow_fill
     # Next to the target, so that the finished file can be moved into place in one step.
     with tempfile.TemporaryDirectory(prefix=".makerbot-mcp-", dir=target.parent) as name:
         made = Path(name) / "out.makerbot"
