@@ -80,5 +80,5 @@ not tried: that is over-extrusion.
 - Combinations were not tried, because so little is left to gain.
 
 If a printed heart does show gaps between the outline and the fill, try `insetDistanceMultiplier` 0.9 first. In `meta.json` it changes
-one setting, `miracle_config.insetDistanceMultiplier` from 1.0 to 0.9, besides the time, filament, flow and command counts that differ in every file.
-`tools/send/file_check.py` refuses such a file until its settings check is extended.
+one setting, `miracle_config.insetDistanceMultiplier` from 1.0 to 0.9, besides the time,
+filament, flow and command counts that differ in every file. `tools/send/file_check.py` refuses such a file until its settings check is extended.
