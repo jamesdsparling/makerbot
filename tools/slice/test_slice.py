@@ -83,6 +83,21 @@ class Pure(unittest.TestCase):
                 tool.check_on_plate(low, high, "it")
 
 
+@unittest.skipUnless(sys.platform == "linux", "setup.sh needs Linux")
+class Setup(unittest.TestCase):
+    def test_keeps_a_root_it_did_not_make(self):
+        with tempfile.TemporaryDirectory() as name:
+            mine = Path(name) / "root/mine.txt"
+            mine.parent.mkdir()
+            mine.write_text("mine")
+            script = Path(tool.__file__).with_name("setup.sh")
+            result = subprocess.run(["bash", str(script), name], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("not made by setup.sh", result.stderr)
+            self.assertEqual(mine.read_text(), "mine")
+            self.assertEqual(os.listdir(name), ["root"])
+
+
 @unittest.skipUnless((SLICER_DIR / "root/.packages").is_file(), "needs setup.sh")
 class Slicing(unittest.TestCase):
     @classmethod
