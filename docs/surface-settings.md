@@ -1,7 +1,9 @@
 # Slicer settings and gaps in top surfaces
 
-**Change nothing.** Most of the gaps reported for James's heart design were a measuring error. What is left is 0.9 mm2 (left half) and
-0.5 mm2 (right half) of specks, none larger than about 0.2 mm2, and no setting removes them without pushing out more plastic.
+**Change nothing.** Most of the gaps reported for James's heart design were very probably a measuring error; no print has confirmed that yet.
+If the last 3 mm of each line prints as described below, what is left is 0.9 mm2 (left half) and 0.5 mm2 (right half) of specks, none
+larger than about 0.2 mm2. The settings that clearly reduce them on both halves push out more plastic, except printing one shell, which
+gives a weaker wall.
 
 Everything here is worked out from sliced files (2026-12-23). The heart has not been printed.
 
@@ -15,12 +17,14 @@ The same files, sliced on the Linux machine with the default settings:
 
 | | Trailing moves | Grooves in the top layer | Hollow through the top 5 layers | Edge not printed |
 |---|---|---|---|---|
-| Left | not counted | 11, 4.9 mm2 | 3, 0.7 mm2 | 2.3 mm2 |
+| Left | not counted | 11, 4.9 mm2 | 3, 0.7 mm2 | 2.1 mm2 |
 | Left | counted | 11, 0.9 mm2 | 2, 0.1 mm2 | 0 |
-| Right | not counted | 9, 6.5 mm2 | 0 | 2.0 mm2 |
+| Right | not counted | 9, 6.5 mm2 | 0 | 2.1 mm2 |
 | Right | counted | 6, 0.5 mm2 | 0 | 0 |
 
-`slice_check.py` has been corrected.
+`slice_check.py` now counts these moves. With `--file` it still guesses the model's position from the printed lines and is about 0.1 mm off
+for these files. That hardly changes the grooves, but it reports 13 to 14 % of the lettering covered instead of 9 %. This document
+uses the position given to the slicer.
 
 ### Does the last 3 mm really print?
 
@@ -76,9 +80,11 @@ not tried: that is over-extrusion.
   several hundred mm2. In the pictures the top looks almost the same, and the lettering is unchanged.
 - Both do it by overlapping lines: 2 to 3 % more plastic in a top layer that is already slightly overfull. That can make ridges, which
   these numbers don't show.
-- One shell gives a weaker wall. `coarseness` 0.01 covers more of the lettering (14 % instead of 9 %).
+- One shell gives a weaker wall. `coarseness` 0.01 follows the model less closely: lines cover 14 % of the lettering instead of 9 %, and
+  the plastic outside the model's outline in the top layer roughly doubles, from 4.4 to 8 or 9 mm2.
 - Combinations were not tried, because so little is left to gain.
 
 If a printed heart does show gaps between the outline and the fill, try `insetDistanceMultiplier` 0.9 first. In `meta.json` it changes
 one setting, `miracle_config.insetDistanceMultiplier` from 1.0 to 0.9, besides the time,
-filament, flow and command counts that differ in every file. `tools/send/file_check.py` refuses such a file until its settings check is extended.
+filament, flow and command counts that differ in every file. `tools/send/file_check.py` refuses such a file until its settings check
+is extended.
