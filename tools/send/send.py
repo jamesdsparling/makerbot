@@ -5,54 +5,17 @@ It never starts a print: do that on the printer's screen. Start it with tools/se
 """
 
 import argparse
-import importlib.util
-import io
 import json
 import sys
-import zipfile
 from pathlib import Path
 
+from file_check import check_file
 from printer import Printer, PrinterError
 from usb_transport import UsbTransport
 
 # Smart Extruders of type mk12, by the number the printer reports (its own table, mbcoreutils/tool_mappings.py).
 MK12 = {1: "11.0", 2: "11.1", 3: "11.2", 4: "11.3", 5: "12.0", 6: "12.5", 7: "12.1", 9: "12.2", 10: "12.2.1", 11: "12.3",
         12: "12.4", 13: "12.6"}
-
-# All that slice.py's files contain, with and without supports. Anything else could heat, move or change a setting unchecked.
-FUNCTIONS = {"move", "toggle_fan", "fan_duty"}
-
-
-def load_slice_checks():
-    path = Path(__file__).resolve().parents[1] / "slice" / "slice.py"
-    spec = importlib.util.spec_from_file_location("makerbot_slice", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def check_file(data):
-    """Raise PrinterError unless this is a file slice.py would accept. Return its summary."""
-    checks = load_slice_checks()
-    try:
-        summary = checks.check_result(io.BytesIO(data))
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            meta = json.loads(archive.read("meta.json"))
-            commands = json.loads(archive.read("print.jsontoolpath"))
-        # The temperatures meta.json may give; any of them may also be null.
-        pla = checks.PLA_TEMPERATURE
-        known = {"extruder_temperature": pla, "extruder_temperatures": [pla], "toolhead_0_temperature": pla,
-                 "chamber_temperature": 0, "platform_temperature": 0, "build_plane_temperature": 0}
-        for key, value in meta.items():
-            if "temperature" in key.lower() and (key not in known or value not in (None, known[key])):
-                raise checks.SliceError(f"meta.json has {key} {value!r}")
-        for entry in commands:
-            if entry["command"]["function"] not in FUNCTIONS:
-                raise checks.SliceError(f"the toolpath has a command that is not allowed: {entry['command']['function']!r}")
-    except (checks.SliceError, zipfile.BadZipFile, KeyError, TypeError, ValueError, AttributeError) as error:
-        detail = "" if isinstance(error, checks.SliceError) else type(error).__name__ + ": "
-        raise PrinterError(f"not sent, the file failed the checks: {detail}{error}")
-    return summary
 
 
 def describe(info, status):

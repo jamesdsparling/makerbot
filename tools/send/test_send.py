@@ -5,40 +5,81 @@ import contextlib
 import errno
 import io
 import json
+import os
 import re
 import signal
 import sys
 import tempfile
 import types
 import unittest
+import warnings
 import zipfile
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import file_check
 import printer as client
 import send
 import usb_transport
 from simulator import HANDSHAKE, STATUS, SimulatedPrinter
 
 DATA = bytes(i * 7 % 251 for i in range(client.BLOCK * 2 + 1000))
+REAL_SETTINGS = file_check.SETTINGS
 READ_ONLY = {"handshake", "get_system_information", "birdwing_list"}
 UPLOAD = READ_ONLY | {"put_init", "put_raw", "put_term"}
 
 
-def makerbot_file(meta=None, moves=((0, 0, 0.2, 0), (10, 0, 0.2, 1)), extra=()):
-    commands = [{"command": {"function": "move", "parameters": dict(zip("xyza", p)),
-                             "metadata": {"relative": dict.fromkeys("xyza", False)}}} for p in moves]
-    commands += [{"command": {"function": name, "parameters": {}, "metadata": {}}} for name in extra]
-    content = {"bot_type": "replicator_5", "tool_type": "mk12", "extruder_temperature": 215, "toolhead_0_temperature": 215,
-               "chamber_temperature": 0, "material": "PLA", "duration_s": 460, "extrusion_distance_mm": 1, "extrusion_mass_g": 1,
-               "miracle_config": {"doRaft": False, "raftBaseWidth": 0, "raftBaseThickness": 0},
-               "printer_settings": {"layer_height": 0.2, "infill": 0.1, "support": False, "raft": False}, **(meta or {})}
+MIRACLE = {"doRaft": False, "raftBaseWidth": 2.5, "raftBaseThickness": 0.3, "doSupport": False, "doSupportUnderBridges": False,
+           "infillDensity": 0.1, "layerHeight": 0.2, "supportAngle": 68.0, "floorThickness": 0.8, "roofThickness": 0.8,
+           "maxSparseFillThickness": 0.4, "raftModelSpacing": 0.29, "raftSurfaceLayers": 2, "sparseInfillPattern": "linear",
+           "supportLayerHeight": 0.2, "extruderTemp0": 215, "extruderProfiles": [{"feedDiameter": 1.77, "maxSparseFillThickness": 0.4}]}
+META = {"bot_type": "replicator_5", "tool_type": "mk12", "material": "PLA", "version": "1.0.0", "grue_version": "3.9.4", "thing_id": None,
+        "extruder_temperature": 215, "toolhead_0_temperature": 215, "chamber_temperature": 0, "max_extrusion_flow_b_gps": 0.0,
+        "duration_s": 460.5, "extrusion_distance_a_mm": 1.0, "extrusion_distance_mm": 1.0, "extrusion_mass_a_grams": 1.0,
+        "extrusion_mass_g": 1.0, "max_extrusion_flow_a_gps": 0.01, "num_z_layers": 2, "num_z_transitions": 1, "total_commands": 4,
+        "uuid": "481fcb07-24ee-4537-ae57-4ed8b3a56a80", "miracle_config": MIRACLE,
+        "machine_config": {"extruder_profiles": {"mk12": {"materials": {"pla": {"temperature": 215}}}}},
+        "printer_settings": {"extruder_temperatures": [215, 0], "infill": 0.1, "layer_height": 0.2, "materials": ["PLA", "PLA"],
+                             "raft": False, "shells": 2, "support": False}}
+SETTINGS = file_check.settings_hash(META)  # the made-up settings above, in place of the slicer's
+PNG = b"\x89PNG\r\n\x1a\n"
+
+
+def command(function, parameters, metadata=None):
+    return {"command": {"function": function, "parameters": parameters, "tags": [], "metadata": metadata or {}}}
+
+
+def move(x, y, z, a, **extra):
+    return command("move", {"x": x, "y": y, "z": z, "a": a, "feedrate": 50.0, **extra}, {"relative": dict.fromkeys("xyza", False)})
+
+
+TOOLPATH = [move(0.0, 0.0, 0.2, 0.0), move(10.0, 0.0, 0.2, 1.0), command("toggle_fan", {"value": True}),
+            command("fan_duty", {"value": 0.5})]
+
+
+def changed(value, path, new):
+    """Copy value with the item at path set to new."""
+    value = json.loads(json.dumps(value))
+    place = value
+    for key in path[:-1]:
+        place = place[key]
+    place[path[-1]] = new
+    return value
+
+
+def packed(*entries):
     out = io.BytesIO()
-    with zipfile.ZipFile(out, "w") as archive:
-        archive.writestr("meta.json", json.dumps(content))
-        archive.writestr("print.jsontoolpath", json.dumps(commands))
+    with warnings.catch_warnings(), zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        warnings.simplefilter("ignore")  # about the repeated names
+        archive.comment = b"MakerBot file"
+        for name, content in entries:
+            archive.writestr(name, content if isinstance(content, (bytes, str)) else json.dumps(content))
     return out.getvalue()
+
+
+def makerbot_file(meta=META, toolpath=TOOLPATH, extra=()):
+    return packed(("print.jsontoolpath", toolpath), ("meta.json", meta), *extra)
 
 
 def connected(simulated, timeout=0.05):
@@ -177,6 +218,7 @@ class Connect(unittest.TestCase):
             connected(SimulatedPrinter(silent=("handshake",)))
 
 
+@mock.patch.object(file_check, "SETTINGS", SETTINGS)
 class Command(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -213,28 +255,108 @@ class Command(unittest.TestCase):
         self.assertEqual(simulated.files, {"things/other.makerbot": self.file.read_bytes()})
 
     def test_unchecked_files_never_reach_the_printer(self):
-        bad = [makerbot_file({key: value}) for key, value in (
-            ("bot_type", "mini_4"), ("tool_type", "mk13"), ("extruder_temperature", 230), ("toolhead_0_temperature", 230),
-            ("extruder_temperatures", [230]), ("chamber_temperature", 60), ("platform_temperature", 60),
-            ("build_plane_temperature", 60), ("toolhead_1_temperature", 215), ("bed_Temperature", 0))]
-        bad += [makerbot_file(extra=[name]) for name in (
-            "set_toolhead_temperature", "heat", "set_heater_duty", "load_print_meta_settings", "move_axis", "set_position", "home_axis")]
-        bad += [makerbot_file(moves=((0, 0, 0.2, 0), (200, 0, 0.2, 1))),
-                b"not a zip", makerbot_file()[:-30]]
-        for data in bad:
-            self.file.write_bytes(data)
-            code, _, err, connect = self.run_main("upload", self.file)
-            self.assertEqual(code, 1)
-            self.assertIn("failed the checks", err)
-            connect.assert_not_called()
-
-    def test_what_the_slicer_writes_is_accepted(self):
-        send.check_file(makerbot_file({"build_plane_temperature": 0, "chamber_temperature": None, "extruder_temperatures": [215]},
-                                      extra=["toggle_fan", "fan_duty"]))
+        self.file.write_bytes(makerbot_file(changed(META, ["extruder_temperature"], 230)))
+        code, _, err, connect = self.run_main("upload", self.file)
+        self.assertEqual(code, 1)
+        self.assertIn("failed the checks: meta.json has extruder_temperature 230", err)
+        connect.assert_not_called()
 
     def test_errors_are_one_message(self):
         code, _, err, _ = self.run_main("upload", self.file)
         self.assertEqual((code, "No such file" in err), (1, True))
+
+
+@mock.patch.object(file_check, "SETTINGS", SETTINGS)
+class FileCheck(unittest.TestCase):
+    def refused(self, data, text=""):
+        with self.assertRaisesRegex(client.PrinterError, "failed the checks: .*" + text):
+            file_check.check_file(data)
+
+    def test_good_files(self):
+        file_check.check_file(makerbot_file())
+        file_check.check_file(makerbot_file(extra=[("thumbnail_55x40.png", PNG), ("isometric_thumbnail_120x120.png", PNG)]))
+
+    def test_our_slicers_files(self):
+        """Set MAKERBOT_TEST_FILES to a directory of files from slice.py to check them all."""
+        files = sorted(Path(os.environ.get("MAKERBOT_TEST_FILES", "/nonexistent")).glob("*.makerbot"))
+        if not files:
+            self.skipTest("MAKERBOT_TEST_FILES has no files")
+        with mock.patch.object(file_check, "SETTINGS", REAL_SETTINGS):
+            for path in files:
+                with self.subTest(path.name):
+                    file_check.check_file(path.read_bytes())
+
+    def test_other_commands(self):
+        for name in ("set_toolhead_temperature", "heat", "set_heater_duty", "load_print_meta_settings", "move_axis", "set_position",
+                     "home_axis", "Move", None):
+            self.refused(makerbot_file(toolpath=TOOLPATH + [command(name, {})]), "not allowed")
+
+    def test_command_shape(self):
+        first = [0, "command"]
+        still = dict.fromkeys("xyza", False)
+        for path, new in (([*first, "metadata"], {"relative": {}}), ([*first, "metadata"], {"relative": {"x": False}}),
+                          ([*first, "metadata"], {}),
+                          ([*first, "metadata", "relative", "x"], True), ([*first, "metadata", "relative", "x"], 0),
+                          ([*first, "metadata", "relative"], {**still, "b": False}), ([*first, "metadata", "extra"], 1),
+                          ([*first, "parameters", "b"], 500.0), ([*first, "parameters", "x"], "0"), ([*first, "parameters", "x"], 200.0),
+                          ([*first, "parameters", "feedrate"], 151.0), ([*first, "parameters", "feedrate"], 0),
+                          ([*first, "parameters"], {}),
+                          ([*first, "extra"], 1), ([*first, "tags"], [1]), ([0, "extra"], 1), ([0], []),
+                          ([2, "command", "parameters", "value"], 1), ([2, "command", "metadata", "x"], 1),
+                          ([3, "command", "parameters", "value"], 1.5), ([3, "command", "parameters", "index"], 0)):
+            with self.subTest(path=path, new=new):
+                self.refused(makerbot_file(toolpath=changed(TOOLPATH, path, new)))
+        self.refused(makerbot_file(toolpath={}), "not a list")
+
+    def test_meta(self):
+        pla = ["machine_config", "extruder_profiles", "mk12", "materials", "pla"]
+        for path, new in ((["bot_type"], "mini_4"), (["tool_type"], "mk13"), (["extruder_temperature"], 280),
+                          (["extruder_temperature"], None),
+                          (["extruder_temperature"], "215"), (["toolhead_0_temperature"], 280), (["toolhead_1_temperature"], 0),
+                          (["extruder_temperatures"], [215]), (["chamber_temperature"], 60), (["chamber_temperature"], False),
+                          (["platform_temperature"], 60), (["build_plane_temperature"], 60), (["anything"], 1), (["duration_s"], -1),
+                          (["uuid"], 5), (["printer_settings", "extruder_temperatures"], [280, 0]),
+                          (["printer_settings", "extruder_temperature"], 280), (["printer_settings", "materials"], ["ABS", "ABS"]),
+                          (["miracle_config", "extruderTemp0"], 280), (["miracle_config", "anything"], 1),
+                          (["miracle_config", "layerHeight"], "x"), (["miracle_config", "extruderProfiles", 0, "feedDiameter"], 3),
+                          ([*pla, "temperature"], 280), ([*pla, "extruder_temperature"], 280), (["miracle_config"], 5)):
+            with self.subTest(path=path, new=new):
+                self.refused(makerbot_file(changed(META, path, new)))
+        for key in META:
+            self.refused(makerbot_file({name: value for name, value in META.items() if name != key}), "missing or unexpected keys")
+
+    def test_repeated_keys_and_odd_json(self):
+        meta, toolpath = json.dumps(META), json.dumps(TOOLPATH)
+        self.refused(makerbot_file('{"extruder_temperature": 280, ' + meta[1:]), "repeated key")
+        self.refused(makerbot_file(meta.replace('{"feedDiameter"', '{"feedDiameter": 3, "feedDiameter"')), "repeated key")
+        self.refused(makerbot_file(toolpath=toolpath.replace('"function": "fan_duty"', '"function": "heat", "function": "fan_duty"')),
+                     "repeated key")
+        self.refused(makerbot_file(meta.replace("460.5", "NaN")), "contains NaN")
+        self.refused(makerbot_file(meta.replace("460.5", "1e999")), "duration_s")
+        self.refused(makerbot_file(toolpath="[" * 200000), "RecursionError|JSONDecodeError")
+        self.refused(makerbot_file(meta.encode("utf-16")))
+        self.refused(makerbot_file(meta + "{}"))
+
+    def test_zip_structure(self):
+        good, hot = makerbot_file(), changed(META, ["extruder_temperature"], 280)
+        path, meta = ("print.jsontoolpath", TOOLPATH), ("meta.json", META)
+        self.refused(packed(path, ("meta.json", hot), meta), "twice")
+        self.refused(packed(("print.jsontoolpath", [command("heat", {})]), path, meta), "twice")
+        for name in ("start.json", "META.JSON", "a/meta.json", "thumbnail_1x1.png/x"):
+            self.refused(packed(path, meta, (name, "x")), "unexpected file")
+        self.refused(packed(path, meta, ("meta.json#x", "x")).replace(b"meta.json#x", b"meta.json\0x"), "unexpected file")
+        self.refused(packed(path, meta, ("thumbnail_55x40.png", "x")), "not a PNG")
+        self.refused(packed(path), "no meta.json")
+        self.refused(makerbot_file(hot) + good, "")
+        self.refused(b"x" + good)
+        self.refused(good + b"x")
+        self.refused(good[:-30])
+        self.refused(b"not a zip")
+        # A local header that disagrees with the list at the end, and bytes between the files.
+        self.refused(good.replace(b"meta.json", b"data.json", 1))
+        self.refused(good[:14] + bytes([good[14] ^ 1]) + good[15:], "in two ways")
+        list_start = good.index(b"PK\1\2")
+        self.refused(good[:list_start] + b"PK\3\4" + good[list_start:])
 
 
 class FakeUsbError(OSError):

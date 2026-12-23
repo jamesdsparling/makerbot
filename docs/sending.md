@@ -15,13 +15,22 @@ It runs on the Mac and needs Nix, which provides Python with pyusb and libusb at
 installed; `nix-collect-garbage` removes them and the next run downloads them again. `status --json` shows everything the printer
 answered, including its serial number.
 
-`upload` stops before contacting the printer unless the file passes the checks of `slice.py` (`replicator_5`, `mk12`, 215 C, inside the
-build volume). `slice.py` only looks at `move` commands, so `upload` also refuses:
+`upload` stops before contacting the printer unless the file has exactly the shape of the files `slice.py` makes, and passes the checks of
+`slice.py` (`replicator_5`, `mk12`, 215 C, inside the build volume). `tools/send/file_check.py` compares everything with what is known, so
+a file that differs is refused, also when the difference is harmless:
 
-- A toolpath with any command other than `move`, `toggle_fan` and `fan_duty`. Files from `slice.py` contain only these: seen in the cubes
-  from #6 and in four files of an overhanging model, with and without supports and raft, at 0.1, 0.2 and 0.3 mm layers.
-- A top-level `meta.json` key with "temperature" in its name that is unknown or has another value than 215 C for the extruder and 0 for
-  the chamber, the plate and the build plane. Null is accepted too.
+- **Zip:** only `meta.json`, `print.jsontoolpath` and PNG thumbnails, each once, with nothing before, between or after them. The printer
+  reads the zip with other code than Python, so two readers must not be able to see different files.
+- **JSON:** no repeated keys, no NaN or Infinity.
+- **`meta.json`:** exactly the known keys. The model, material, versions and all temperatures have fixed values. `machine_config` and
+  `miracle_config`, with the nested temperatures, must match a hash, apart from 13 named settings that follow from the options of `slice.py`
+  and one copy of `maxSparseFillThickness`. Those only need the right type and a plausible value.
+- **Toolpath:** only `move`, `toggle_fan` and `fan_duty`, each with exactly its known fields. A `move` has x, y, z, a and a feedrate up to
+  150 mm/s, and is never relative.
+
+Tested on 2026-12-23 with 192 slices of an overhanging model (six layer heights from 0.1 to 0.3 mm, infill 0 to 100%, with and without
+supports and raft), and with the three cubes from #6: all pass. When `slice.py` gets a new option or slicer version, this check can start
+refusing its files. Compare the new files with old ones before changing `SETTINGS` or `VARIABLE`.
 
 On the printer it refuses when something is running or the name is already taken.
 
@@ -99,6 +108,9 @@ If macOS refuses access to the device, stop and report the message. Don't use `s
 ## Tests
 
     python3 tools/send/test_send.py
+    MAKERBOT_TEST_FILES=<directory> python3 tools/send/test_send.py
+
+The second form also checks every `.makerbot` file in a directory, to confirm that files from `slice.py` still pass.
 
 They use the simulated printer and a pretend pyusb, and never open a device. The simulator follows the code above, so it can't show
 where the real printer differs from it.
