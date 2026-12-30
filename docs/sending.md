@@ -1,7 +1,7 @@
 # Sending a file to the printer over USB
 
 `tools/send/send` reads the printer's status and copies a sliced `.makerbot` file into its internal storage, through the USB-B port,
-without MakerBot Desktop. **It can't start a print**: James does that on the printer's screen.
+without MakerBot Desktop. **It can't start a print**: the maintainer does that on the printer's screen.
 
 Used on the real printer once, on 2026-12-23 with firmware 2.6.1: two `status` calls and one `upload` worked, and the file then printed
 (`docs/print-tests.md`). Refusals, interrupted uploads and other errors were tested only against a simulated printer
@@ -37,7 +37,7 @@ a file that differs is refused, also when the difference is harmless:
 Tested on 2026-12-23 with 192 slices of an overhanging model (six layer heights from 0.1 to 0.3 mm, infill 0 to 100%, with and without
 supports and raft), and with the three cubes from #6: all pass. The extrusion limits were measured on 276 other slices of four models (the
 same ranges), those three cubes and 8 files from the macOS 3.10.1 slicer: all pass. When `slice.py` gets a new option or slicer version,
-this check can start refusing its files. For `--slow-fill`, 96 slices of the heart from the macOS slicer (three layer heights, four infills,
+this check can start refusing its files. For `--slow-fill`, 96 slices of a lettered model from the macOS slicer (three layer heights, four infills,
 raft and supports on and off, half of them slow) all pass, and files with 90 and 30 mixed or with 60 are refused.
 Compare the new files with old ones before changing `SETTINGS`, `VARIABLE` or the extrusion limits.
 
@@ -47,7 +47,7 @@ Ctrl-C takes effect after the current call, at most a few seconds later on a wor
 
 ## Uploading without printing
 
-This works: the first upload was stored and listed on the printer's screen, and nothing started until James started it there. The firmware
+This works: the first upload was stored and listed on the printer's screen, and nothing started until the maintainer started it there. The firmware
 code agrees. A file put in `/home/things` is only stored. `put_init`, `put_raw` and `put_term` write the
 file and report progress to a print process only if one is waiting for that path (`transfer.py`, `server.py:1602-1624`). Printing takes
 a separate `print` call, which this program does not contain. The printer's screen program has the path `/var/home/things`, which is the
@@ -104,11 +104,11 @@ The printer puts `/home` in front of every path (`transfer.py`, `_chroot_file_pa
 
 ## First try on the real printer
 
-Done on 2026-12-23, with James at the printer:
+Done on 2026-12-23, with the maintainer at the printer:
 
 1. `tools/send/send status` answered: firmware 2.6.1.724, Smart Extruder 12.1, idle. A second `status` worked too.
 2. `tools/send/send upload` with the 10 mm cube from #6 finished without errors.
-3. James saw no change on the printer while it was connected, and found the file in the list on its screen.
+3. The maintainer saw no change on the printer while it was connected, and found the file in the list on its screen.
 
 `status` and `upload` should not make the printer move, heat or change its screen. If they do, unplug the USB cable.
 If macOS refuses access to the device, stop and report the message. Don't use `sudo`.

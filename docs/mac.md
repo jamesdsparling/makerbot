@@ -1,7 +1,7 @@
 # Slicing on the Mac
 
 `tools/slice/slice.py` runs MakerBot's own slicer on an Apple silicon Mac, without the Linux machine. It uses the slicer from MakerBot
-Desktop 3.10.1 for macOS, an Intel program that macOS runs through Rosetta 2. Options, checks and output are those in `slicer.md`.
+Desktop 3.10.1 for macOS, an Intel program that macOS runs through Rosetta 2. Options, checks and output are those in `slicing.md`.
 It never contacts the printer. Unlike on Linux, the slicer runs without a sandbox: it can reach the network and the files of the user who
 starts it.
 
@@ -30,7 +30,7 @@ as with all of them.
 
     tools/slice/slice.py cube.stl cube.makerbot
 
-The plate picker (`placement.md`) and the MCP server (`mcp.md`) use `tools/slice/dispatch.py`, which picks the computer:
+The plate picker (`plate-picker.md`) and the MCP server (`mcp-server.md`) use `tools/slice/slice_host.py`, which picks the computer:
 
 1. This computer, if its slicer works.
 2. The Linux machine over ssh, only if the slicer here is missing or can't start.
@@ -77,12 +77,12 @@ stop working with macOS 28. The picker and the MCP server then use the Linux mac
 | macOS slicer through Rosetta | In use | Expected to stop | Nothing to install |
 | Linux slicer in an ARM Linux virtual machine, with Apple's Intel translation | **Not tested** | Unclear, see below | A virtual machine or container |
 | Linux slicer with plain emulation (QEMU) | **Not tested on the Mac** | Does not depend on Rosetta | QEMU or a virtual machine, and slow |
-| PrusaSlicer and a converter (`approach.md`) | Not built | Lasts, native | Much more work, and output that needs its own checks and test prints |
+| PrusaSlicer and a converter | Not built | Lasts, native | Much more work, and output that needs its own checks and test prints |
 
 **Virtual machine.** Before moving to macOS 28, try this without the Linux machine:
 
 1. Make an ARM Linux virtual machine or container with Intel translation turned on.
-2. In it, set up the Linux slicer as in `slicer.md`. `setup.sh` only accepts x86_64, and its sandbox (`bwrap`) has not been tried under
+2. In it, set up the Linux slicer as in `slicing.md`. `setup.sh` only accepts x86_64, and its sandbox (`bwrap`) has not been tried under
    translation, so expect some work there.
 3. Give it ssh and set `MAKERBOT_SLICER_HOST` to its name.
 
@@ -96,4 +96,4 @@ instead of 0.17 s for the cube and 29 s instead of 2.4 s for the sphere: 12 to 1
 ## Tests
 
     tools/slice/test_slice.py       # slice.py with the slicer on this computer
-    tools/slice/test_dispatch.py    # which computer is used, and the cube with a wrong name for the Linux machine
+    tools/slice/test_slice_host.py    # which computer is used, and the cube with a wrong name for the Linux machine

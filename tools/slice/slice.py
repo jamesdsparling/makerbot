@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Slice an STL into a .makerbot file for the Replicator (5th Generation) with MakerBot's command-line slicer.
 
-Runs on Linux x86_64 after setup.sh (docs/slicer.md) and on a Mac after setup-mac.sh (docs/mac.md).
+Runs on Linux x86_64 after setup.sh (docs/slicing.md) and on a Mac after setup-mac.sh (docs/mac.md).
 Prints a JSON summary. Exits with 1 if slicing fails and with 3 if the slicer is missing or can't start.
 """
 

@@ -3,22 +3,22 @@
 **If the top has slits between the fill lines, try `slice.py --slow-fill`.** It prints the fill and the inner outlines at 30 mm/s instead of
 90. It is off by default, because no print has shown yet that it helps.
 
-This page first said "change nothing". That was wrong: it was worked out from sliced files only, and the left half of James's heart design
+This page first said "change nothing". That was wrong: it was worked out from sliced files only, and a flat model with lettering
 then printed with a poor top (`print-tests.md`, print 2). The numbers below show where the slicer plans lines, not how much plastic arrives.
 
-## Slits in the printed heart
+## Slits in the printed top
 
-The slits lie between the fill lines, over the whole top. James's photo was laid over the path of the top layer (the outlines overlap 97 %).
+The slits lie between the fill lines, over the whole top. The maintainer's photo was laid over the path of the top layer (the outlines overlap 97 %).
 
 | | |
 |---|---|
 | Shown by the photos and the file | The unfed line ends described below are not the main cause: they are only about 3 % of the top, and the slits are all over it. The fill and the inner outlines are printed at 90 mm/s. The parts that came out well are slower: the outer outline (20 mm/s) and the first layer (30 mm/s) |
 | Likely, not proven | At 90 mm/s the short, turning fill lines get too little plastic |
-| Possible | The filament is thinner than the 1.77 mm the slicer assumes. At 1.70 mm everything gets 8 % less plastic. James's filament has not been measured |
+| Possible | The filament is thinner than the 1.77 mm the slicer assumes. At 1.70 mm everything gets 8 % less plastic. The maintainer's filament has not been measured |
 
 ### What `--slow-fill` changes
 
-It sets `extrusionProfiles.infill.feedrate` and `extrusionProfiles.insets.feedrate` to 30. For the printed heart half:
+It sets `extrusionProfiles.infill.feedrate` and `extrusionProfiles.insets.feedrate` to 30. For the printed model:
 
 | | Default | `--slow-fill` |
 |---|---|---|
@@ -56,15 +56,15 @@ Two things support it. Neither is a direct measurement:
 - **It is a slicer setting.** `preOozeFeedstockDistance` is 0.1 mm of filament, which is enough for about 3 mm of line. After most
   retractions the slicer feeds 0.1 mm extra (`restartExtraDistance`).
 - **The 10 mm cube printed well** (`print-tests.md`) with the same setting. In each of its top six layers, two lines end with 3.08 mm of
-  these moves. One is always the outline, at the same corner, so a real gap would show as a notch there. James's photos show square edges
+  these moves. One is always the outline, at the same corner, so a real gap would show as a notch there. The maintainer's photos show square edges
   and a closed top, with one small dark mark near a top corner; whether that mark is related is not known.
 
-The end of a line may still come out thinner than the rest. The printed heart does not settle that: it has slits
+The end of a line may still come out thinner than the rest. The print does not settle that: it has slits
 everywhere, not only at line ends.
 
 ## Other settings tried
 
-Worked out from sliced files before the heart was printed. Speeds were left alone.
+Worked out from sliced files before that model was printed. Speeds were left alone.
 
 23 changes, one at a time, each on both halves at the same six plate positions up to 0.4 mm apart (288 slices with the defaults, on the
 Mac). Several positions are needed because the uncorrected numbers moved by up to 3 mm2 with position alone. The values are averages with

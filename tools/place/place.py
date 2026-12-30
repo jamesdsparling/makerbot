@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Choose where on the build plate to print: a local web page that slices a model at the chosen position.
 
-See docs/placement.md. It listens on this computer only and never contacts the printer.
+See docs/plate-picker.md. It listens on this computer only and never contacts the printer.
 """
 
 import argparse
@@ -27,7 +27,7 @@ from urllib.parse import parse_qsl, urlsplit
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "slice"))
 sys.dont_write_bytecode = True  # keep the checkout clean
-import dispatch
+import slice_host
 import slice as slicer
 
 MAX_STL = 500_000_000  # bytes
@@ -163,13 +163,13 @@ def slice_stl(stl, x, y, settings, host=None):
     options += ["--supports"] * settings["supports"] + ["--support-bridges"] * settings["support_bridges"]
     options += ["--support-angle", f"{settings['support_angle']:g}"] if "support_angle" in settings else []
     options += ["--no-raft"] * (not settings["raft"]) + ["--slow-fill"] * settings["slow_fill"]
-    return dispatch.slice_stl(stl, options, host)
+    return slice_host.slice_stl(stl, options, host)
 
 
 def slice_command():
     """Return the shell command of slice.py on this computer or, if there is no slicer here, on the Linux machine."""
     here = (slicer.slicer_dir() / "root/.packages").is_file()
-    return shlex.quote(str(dispatch.SCRIPT)) if here else "~/makerbot-slicer/tool/slice.py"
+    return shlex.quote(str(slice_host.SCRIPT)) if here else "~/makerbot-slicer/tool/slice.py"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -194,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404, {"error": "Not found."})
         try:
             self.send(200, routes[url.path]())
-        except (BadRequest, slicer.SliceError, dispatch.SliceFailed) as error:
+        except (BadRequest, slicer.SliceError, slice_host.SliceFailed) as error:
             self.send(422, {"error": str(error)})
         except Exception as error:
             self.log_error("%r", error)
@@ -266,7 +266,7 @@ def make_server(port, directory, slice_stl):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dir", default="~/makerbot-prints", help="where the sliced files and the list are kept (default %(default)s)")
-    parser.add_argument("--host", default=dispatch.backup_host(),
+    parser.add_argument("--host", default=slice_host.backup_host(),
                         help="ssh name of the machine that slices if this computer can't; empty for none (default %(default)s)")
     parser.add_argument("--port", type=int, default=8252, help="default %(default)s")
     parser.add_argument("--no-browser", action="store_true", help="don't open the page")

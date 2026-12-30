@@ -3,4 +3,4 @@
 set -e
 cd "$(dirname "$0")/.."
 for f in tools/*.sh; do sh -n "$f"; done
-team lint
+if [ -f .claude/team.conf ]; then team lint; fi

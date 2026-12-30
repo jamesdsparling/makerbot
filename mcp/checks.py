@@ -1,6 +1,6 @@
 """Find areas of a model that may not print properly.
 
-The model is cut into layers, and each layer is compared with the one below it. See docs/mcp.md for what this can't detect.
+The model is cut into layers, and each layer is compared with the one below it. See docs/mcp-server.md for what this can't detect.
 All positions are in plate coordinates (X0 Y0 is the plate's centre). Heights are measured from the bottom of the model.
 """
 
@@ -12,7 +12,7 @@ import shapely
 
 PLATE = (252.0, 199.0, 148.0)
 NOZZLE = 0.4
-RAFT_MARGIN = 5.24  # how far the raft reaches beyond the model, measured in docs/slicer.md
+RAFT_MARGIN = 5.24  # how far the raft reaches beyond the model, measured in docs/slicing.md
 RAFT_HEIGHT = 1.38
 OVERHANG_ANGLE = 50  # degrees from vertical; 45 is the usual limit, the rest is tolerance
 MIN_OVERHANG_AREA = 1.0  # mm2, summed over the layers of one overhang

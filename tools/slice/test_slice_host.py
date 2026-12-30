@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for dispatch.py. No other machine is contacted: ssh is replaced by a program that runs the command here."""
+"""Tests for slice_host.py. No other machine is contacted: ssh is replaced by a program that runs the command here."""
 
 import os
 import stat
@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True  # keep the checkout clean
-import dispatch
+import slice_host
 import slice as tool
 from test_slice import box
 
@@ -43,7 +43,7 @@ class Dispatch(unittest.TestCase):
     def here(self, text):
         """Replace slice.py on this computer."""
         (self.dir / "here.py").write_text(text)
-        patch = mock.patch.object(dispatch, "SCRIPT", self.dir / "here.py")
+        patch = mock.patch.object(slice_host, "SCRIPT", self.dir / "here.py")
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -51,41 +51,41 @@ class Dispatch(unittest.TestCase):
         return f"import sys; print('slice.py: {message}', file=sys.stderr); sys.exit({code})"
 
     def test_this_computer_first(self):
-        made, summary = dispatch.slice_stl(b"stl", ["-x", "1"], "far")
+        made, summary = slice_host.slice_stl(b"stl", ["-x", "1"], "far")
         self.assertEqual((made, summary), (b"here", {"options": 2, "sliced_on": "this computer"}))
         self.assertFalse(self.log.exists())
 
     def test_other_machine_if_there_is_no_slicer_here(self):
         self.here(self.fail(3, "no slicer"))
-        made, summary = dispatch.slice_stl(b"stl", ["-x", "1", "a b"], "far")
+        made, summary = slice_host.slice_stl(b"stl", ["-x", "1", "a b"], "far")
         self.assertEqual((made, summary["options"]), (b"far", 3))
         self.assertEqual(summary["sliced_on"], "the Linux machine (far), because the slicer on this computer is not available (no slicer)")
 
     def test_a_slicing_error_is_not_tried_elsewhere(self):
         self.here(self.fail(1, "off the plate"))
-        with self.assertRaisesRegex(dispatch.SliceFailed, "^off the plate$"):
-            dispatch.slice_stl(b"stl", [], "far")
+        with self.assertRaisesRegex(slice_host.SliceFailed, "^off the plate$"):
+            slice_host.slice_stl(b"stl", [], "far")
         self.assertFalse(self.log.exists())
 
     def test_a_slicing_error_on_the_other_machine(self):
         self.here(self.fail(3, "no slicer"))
         self.program("far/tool/slice.py", f"#!{sys.executable}\n" + self.fail(1, "off the plate"))
-        with self.assertRaisesRegex(dispatch.SliceFailed, "(?s)^off the plate\n.*Linux machine.*no slicer"):
-            dispatch.slice_stl(b"stl", [], "far")
+        with self.assertRaisesRegex(slice_host.SliceFailed, "(?s)^off the plate\n.*Linux machine.*no slicer"):
+            slice_host.slice_stl(b"stl", [], "far")
 
     def test_no_slicer_anywhere(self):
         self.here(self.fail(3, "no slicer"))
-        with self.assertRaisesRegex(dispatch.SliceFailed, "no slicer.*no other machine"):
-            dispatch.slice_stl(b"stl", [], "")
+        with self.assertRaisesRegex(slice_host.SliceFailed, "no slicer.*no other machine"):
+            slice_host.slice_stl(b"stl", [], "")
         self.program("ssh", "#!/bin/sh\necho 'no route' >&2\nexit 255\n")
-        with self.assertRaisesRegex(dispatch.SliceFailed, "no slicer.*can't reach it: no route"):
-            dispatch.slice_stl(b"stl", [], "far")
+        with self.assertRaisesRegex(slice_host.SliceFailed, "no slicer.*can't reach it: no route"):
+            slice_host.slice_stl(b"stl", [], "far")
 
     def test_timeout_stops_everything(self):
         mark = self.dir / "mark"
         self.here(f"import subprocess; subprocess.run(['sh', '-c', 'sleep 2; touch {mark}'])")
-        with mock.patch.object(dispatch, "TIMEOUT", 0.5), self.assertRaisesRegex(dispatch.SliceFailed, "did not finish"):
-            dispatch.slice_stl(b"stl", [], "far")
+        with mock.patch.object(slice_host, "TIMEOUT", 0.5), self.assertRaisesRegex(slice_host.SliceFailed, "did not finish"):
+            slice_host.slice_stl(b"stl", [], "far")
         time.sleep(2.5)
         self.assertFalse(mark.exists())
 
@@ -100,12 +100,12 @@ class Real(unittest.TestCase):
             self.cube = Path(file.name).read_bytes()
 
     def test_cube_without_the_linux_machine(self):
-        made, summary = dispatch.slice_stl(self.cube, [], "nobody@no-such-host.invalid")
+        made, summary = slice_host.slice_stl(self.cube, [], "nobody@no-such-host.invalid")
         self.assertEqual((summary["sliced_on"], summary["layers"], made[:2]), ("this computer", 105, b"PK"))
 
     def test_refused_model(self):
-        with self.assertRaisesRegex(dispatch.SliceFailed, "^the model is off the plate"):
-            dispatch.slice_stl(self.cube, ["-x", "120"], "nobody@no-such-host.invalid")
+        with self.assertRaisesRegex(slice_host.SliceFailed, "^the model is off the plate"):
+            slice_host.slice_stl(self.cube, ["-x", "120"], "nobody@no-such-host.invalid")
 
     @unittest.skipUnless(sys.platform == "darwin", "tests the macOS slicer")
     def test_slicer_that_cannot_start(self):
@@ -117,8 +117,8 @@ class Real(unittest.TestCase):
                     (root / path.name).symlink_to(path)
             (root / "miracle_grue").write_bytes(b"\xcf\xfa\xed\xfe")
             (root / "miracle_grue").chmod(0o755)
-            with mock.patch.dict(os.environ, MAKERBOT_SLICER_DIR=name), self.assertRaisesRegex(dispatch.SliceFailed, "can't start"):
-                dispatch.slice_stl(self.cube, [], "nobody@no-such-host.invalid")
+            with mock.patch.dict(os.environ, MAKERBOT_SLICER_DIR=name), self.assertRaisesRegex(slice_host.SliceFailed, "can't start"):
+                slice_host.slice_stl(self.cube, [], "nobody@no-such-host.invalid")
 
 
 if __name__ == "__main__":

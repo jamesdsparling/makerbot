@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the plate picker. With PLACE_LIVE=1 they also slice, on this computer or the Linux machine (see tools/slice/dispatch.py)."""
+"""Tests for the plate picker. With PLACE_LIVE=1 they also slice, on this computer or the Linux machine (see tools/slice/slice_host.py)."""
 
 import http.client
 import io
@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "slice")]
 sys.dont_write_bytecode = True  # keep the checkout clean
 import place
-import dispatch
+import slice_host
 from test_slice import box, leaning, move
 import slice as slicer
 
@@ -38,7 +38,7 @@ def stl(corners):
 
 def fake_slice(model, x, y, settings):
     if abs(x) > 100:
-        raise dispatch.SliceFailed("the print is off the plate")
+        raise slice_host.SliceFailed("the print is off the plate")
     commands = [move(-125, -99, 0.3, 0), move(x - 10, y, 0.3, 0), move(x + 10, y, 0.3, 1), move(x, y, 0.5, 1), move(x, y + 5, 0.5, 2)]
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
@@ -116,7 +116,7 @@ class Local(Picker):
         for query, extra in (({}, []), ({"slow_fill": "true"}, ["--slow-fill"]), ({"supports": "true"}, ["--supports"]),
                              ({"supports": "true", "support_angle": "50", "support_bridges": "true"},
                               ["--supports", "--support-bridges", "--support-angle", "50"])):
-            with mock.patch.object(dispatch, "slice_stl") as run:
+            with mock.patch.object(slice_host, "slice_stl") as run:
                 place.slice_stl(b"", 1, 2, place.parse_settings({**SETTINGS, **query})[0])
             self.assertEqual(run.call_args.args[1], plain + extra)
 

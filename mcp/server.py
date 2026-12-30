@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MCP server that slices models for the MakerBot Replicator (5th Generation). It never contacts the printer. See docs/mcp.md."""
+"""MCP server that slices models for the MakerBot Replicator (5th Generation). It never contacts the printer. See docs/mcp-server.md."""
 
 import sys
 import zipfile

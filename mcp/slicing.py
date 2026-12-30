@@ -1,4 +1,4 @@
-"""Slice with tools/slice/dispatch.py and read the files it makes."""
+"""Slice with tools/slice/slice_host.py and read the files it makes."""
 
 import json
 import os
@@ -14,7 +14,7 @@ import shapely
 import checks
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "slice"))
-import dispatch
+import slice_host
 import slice as tool
 
 
@@ -80,8 +80,8 @@ def slice_model(stl, output, x, y, layer_height, infill, supports, support_angle
     with tempfile.TemporaryDirectory(prefix=".makerbot-mcp-", dir=target.parent) as name:
         made = Path(name) / "out.makerbot"
         try:
-            data, sliced = dispatch.slice_stl(stl.read_bytes(), options)
-        except dispatch.SliceFailed as error:
+            data, sliced = slice_host.slice_stl(stl.read_bytes(), options)
+        except slice_host.SliceFailed as error:
             raise ToolProblem(f"slicing failed: {error}")
         made.write_bytes(data)
         summary = {**report(made), "sliced_on": sliced["sliced_on"]}
